@@ -176,7 +176,8 @@ one small adapter adjustment, so the code budget allows it.
 ## Surprises & discoveries
 
 - Observation: the application does not derive `OrthoConfig`. Every loader
-  call is a raw `DeserializeOwned` helper (`load_and_merge_subcommand`,
+  call is a raw `DeserializeOwned` helper
+  (`load_and_merge_subcommand_with_sources`,
   `load_and_merge_subcommand_with_sources_at`). Evidence:
   `rg -n 'OrthoConfig|load_and_merge' src tests`. Impact: the v0.12.0
   `RequiredConfigSchema` bound and `MissingRequiredValues` change do not apply
@@ -220,6 +221,12 @@ one small adapter adjustment, so the code budget allows it.
   tested but the renamed-root case is not applicable. Impact: recorded in the
   applicability matrix; the unsupported-value case proves the higher layer's
   value is deserialized.
+- Observation: the subcommand environment provider
+  (`ortho_config/src/subcommand/sources.rs`) constructs `CsvEnv` with
+  `.csv(false)`, so comma-containing values remain single strings. Evidence:
+  source inspection and new unit and process-boundary regression tests for
+  `session,a`. Impact: the `CsvEnv` switch does not break comma-containing
+  cassette names; the tests guard the opt-out against future changes.
 
 ## Decision log
 
@@ -261,6 +268,11 @@ one small adapter adjustment, so the code budget allows it.
   normal CLI silently resolving conflicts. File discovery, precedence, key
   splitting, and number/boolean scalar parsing are unchanged by the switch.
   Date/Author: 2026-12-02, implementation agent.
+- D7. Decision: retain the subcommand environment provider's CSV parsing
+  opt-out (`.csv(false)`) and add regression tests for comma-containing
+  cassette names at both boundaries. Rationale: commas are valid cassette-name
+  data, the provider already disables CSV splitting, and the tests make that
+  contract explicit. Date/Author: 2026-12-02, implementation agent.
 
 ## Outcomes & retrospective
 
@@ -303,8 +315,9 @@ The process-backed path is
 `load_subcommand_config -> load_subcommand_config_with_localizer ->
 load_subcommand_config_from_iter_with_localizer -> parse_cli_from_iter ->
 Commands::load_config`,
-which calls `load_and_merge_subcommand` for the selected subcommand. The
-injected path is `load_subcommand_config_from_iter_with_sources`, which calls
+which calls `load_and_merge_subcommand_with_sources` with
+`process_scan_env_source()` for the selected subcommand. The injected path is
+`load_subcommand_config_from_iter_with_sources`, which calls
 `load_and_merge_subcommand_with_sources_at` with a `SubcommandFileContext` and a
 `SharedScanEnvSource`.
 
@@ -731,3 +744,7 @@ reading process state.
   in the red-stage acceptance criterion and adding
   `docs/ortho-config-imports.md` as the discoverable link map, while keeping
   the imported bytes immutable.
+- 2026-12-02: Addressed the second CodeRabbit round by naming the source-aware
+  process loader in the entry-point map, recording the `.csv(false)` guarantee,
+  and adding unit and process-boundary regression tests for comma-containing
+  cassette names.

@@ -61,6 +61,25 @@ fn explicit_cli_value_equal_to_application_default_wins() {
     assert_eq!(loaded.cassette_name, "default");
 }
 
+/// Proves a comma-containing cassette name stays one string.
+///
+/// The subcommand environment provider disables CSV splitting, so a comma is
+/// data in the name rather than a list separator.
+#[rstest]
+fn comma_containing_cassette_name_remains_one_string() {
+    let loaded = load_with_sources(
+        &["spycatcher-harness", "replay"],
+        None,
+        &[("SPYCATCHER_HARNESS_CMDS_REPLAY_CASSETTE_NAME", "session,a")],
+    )
+    .expect("comma-containing cassette name should load");
+
+    assert_eq!(
+        loaded.cassette_name, "session,a",
+        "the environment value should not be split into a list"
+    );
+}
+
 /// Proves record-only settings never reach replay or verify.
 #[rstest]
 #[case(Subcommand::Replay)]

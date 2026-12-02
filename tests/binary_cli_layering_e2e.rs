@@ -18,6 +18,8 @@ mod coverage_profile;
 mod process_env;
 
 const RECORD_LOCALE_ENV: &str = "SPYCATCHER_HARNESS_CMDS_RECORD_LOCALIZATION__LOCALE";
+/// Environment key for the record cassette name.
+const RECORD_CASSETTE_NAME_ENV: &str = "SPYCATCHER_HARNESS_CMDS_RECORD_CASSETTE_NAME";
 /// Environment key for the upstream object itself.
 const RECORD_UPSTREAM_ENV: &str = "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM";
 /// Environment key for the upstream base URL leaf.
@@ -137,5 +139,38 @@ fn process_backed_loader_reports_nested_environment_conflict() {
     assert!(
         stderr.contains("upstream"),
         "stderr should name the conflicting path: {stderr}"
+    );
+}
+
+/// Proves the process-backed loader keeps a comma inside a cassette name.
+///
+/// The subcommand environment provider disables CSV splitting, so a comma is
+/// part of the name. A successful start proves the value reached the
+/// configuration as one string rather than a list.
+#[rstest]
+fn process_backed_loader_keeps_comma_in_cassette_name() {
+    let directory = tempfile::tempdir().expect("configuration directory should be created");
+    let config_root = directory
+        .path()
+        .to_str()
+        .expect("temporary configuration path should be UTF-8");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_spycatcher-harness"));
+    command
+        .env_clear()
+        .current_dir(directory.path())
+        .env("HOME", directory.path())
+        .env("XDG_CONFIG_HOME", config_root)
+        .env("XDG_CONFIG_DIRS", config_root)
+        .env(RECORD_UPSTREAM_BASE_URL_ENV, "https://example.invalid/api")
+        .env(RECORD_CASSETTE_NAME_ENV, "session,a")
+        .arg("record");
+    coverage_profile::preserve_coverage_profile(&mut command);
+    let output = command.output().expect("CLI process should execute");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "a comma-containing cassette name should start successfully: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
