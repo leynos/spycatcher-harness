@@ -12,6 +12,8 @@
 //! - [`error_reporting`] — visible failures for invalid values, malformed discovered files, and
 //!   unreadable discovered files.
 //! - [`namespaces`] — nested `[cmds.<subcommand>]` tables for record and verify.
+//! - [`upstream_env`] — sibling nested environment keys, deep map merging, and accepted Serde
+//!   spellings for `cmds.record.upstream`.
 //!
 //! Related suites:
 //! - `tests/harness_cli_layering_bdd.rs` — BDD scenarios for the same surface.
@@ -33,3 +35,5 @@ mod support;
 #[cfg(unix)]
 #[path = "cli_layering/unreadable_file.rs"]
 mod unreadable_file;
+#[path = "cli_layering/upstream_env.rs"]
+mod upstream_env;

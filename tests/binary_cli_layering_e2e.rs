@@ -18,6 +18,10 @@ mod coverage_profile;
 mod process_env;
 
 const RECORD_LOCALE_ENV: &str = "SPYCATCHER_HARNESS_CMDS_RECORD_LOCALIZATION__LOCALE";
+/// Environment key for the upstream object itself.
+const RECORD_UPSTREAM_ENV: &str = "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM";
+/// Environment key for the upstream base URL leaf.
+const RECORD_UPSTREAM_BASE_URL_ENV: &str = "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL";
 
 /// Proves the process-backed loader applies CLI over environment over file
 /// precedence for localization settings.
@@ -89,4 +93,49 @@ fn process_backed_cli_preserves_configuration_precedence(
             );
         }
     }
+}
+
+/// Proves the process-backed loader reports a nested environment conflict.
+///
+/// The child receives an isolated home and XDG roots, so only the variables
+/// this case sets can influence startup. A scalar parent and a nested child
+/// must fail loudly rather than let enumeration order choose a winner.
+#[rstest]
+fn process_backed_loader_reports_nested_environment_conflict() {
+    let directory = tempfile::tempdir().expect("configuration directory should be created");
+    let config_root = directory
+        .path()
+        .to_str()
+        .expect("temporary configuration path should be UTF-8");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_spycatcher-harness"));
+    command
+        .env_clear()
+        .current_dir(directory.path())
+        .env("HOME", directory.path())
+        .env("XDG_CONFIG_HOME", config_root)
+        .env("XDG_CONFIG_DIRS", config_root)
+        .env(RECORD_UPSTREAM_ENV, "not-an-object")
+        .env(RECORD_UPSTREAM_BASE_URL_ENV, "https://example.invalid/api")
+        .arg("record");
+    coverage_profile::preserve_coverage_profile(&mut command);
+    let output = command.output().expect("CLI process should execute");
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a configuration merge conflict should exit one"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "configuration errors belong on stderr"
+    );
+    let stderr = String::from_utf8(output.stderr).expect("stderr should be UTF-8");
+    assert!(
+        stderr.contains("conflicts"),
+        "stderr should report the environment conflict: {stderr}"
+    );
+    assert!(
+        stderr.contains("upstream"),
+        "stderr should name the conflicting path: {stderr}"
+    );
 }

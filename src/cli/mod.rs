@@ -4,9 +4,19 @@
 //! separate from domain logic. It uses `OrthoConfig` subcommand merging to
 //! apply precedence `CLI > env > config files > defaults` within each
 //! subcommand namespace (`cmds.record`, `cmds.replay`, `cmds.verify`).
+//!
+//! Both the process-backed and explicit-source loaders scan the prefixed
+//! environment with `CsvEnv`, so nested sibling keys merge and a key supplied
+//! as both a scalar and an object is reported as a configuration error.
 
 use clap::{CommandFactory, Parser, Subcommand};
-use ortho_config::{Localizer, NoOpLocalizer, load_and_merge_subcommand, subcommand::Prefix};
+use ortho_config::{
+    Localizer,
+    NoOpLocalizer,
+    load_and_merge_subcommand_with_sources,
+    process_scan_env_source,
+    subcommand::Prefix,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -167,8 +177,9 @@ where
     T: serde::de::DeserializeOwned + Serialize + Default + CommandFactory,
 {
     trace_subcommand_merge_start(subcommand);
-    let merged_args = load_and_merge_subcommand(prefix, args)
-        .map_err(|error| merge_subcommand_failure(subcommand, error))?;
+    let merged_args =
+        load_and_merge_subcommand_with_sources(prefix, args, process_scan_env_source())
+            .map_err(|error| merge_subcommand_failure(subcommand, error))?;
     trace_subcommand_merge_success(subcommand);
     Ok(merged_args)
 }
