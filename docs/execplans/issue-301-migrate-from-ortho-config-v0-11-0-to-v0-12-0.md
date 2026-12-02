@@ -166,7 +166,7 @@ one small adapter adjustment, so the code budget allows it.
   binary layering cases), no skips.
 - [x] (2026-12-02 15:27Z) `EP-M3` live documentation updated and all nine
   repository gates passed sequentially on the locked graph. `make test`
-  reported 492/492 nextest cases with no skips and 28 doctests passed with four
+  reported 494/494 nextest cases with no skips and 28 doctests passed with four
   ignored; `make msrv-check` passed on rustc 1.89.0 (29483883e 2025-08-04);
   Rustdoc, Clippy, Whitaker, formatting, spelling, Markdown, and Mermaid checks
   passed.
@@ -286,12 +286,13 @@ conflicting path. The imported v0.12.0 guides are byte-identical to the
 immutable upstream commit, and their relative links are mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 492 cases with no skips, the difference being eight new regression
-cases (five `rstest` functions, one of them a two-row table, plus the
-process-backed case). Doctests remain at 28 passed with four ignored. The
-localized help, version, and parse-error snapshots are unchanged. All nine
-repository gates pass on the final tree, including `make lint` with Rustdoc,
-Clippy, and Whitaker, and `make msrv-check` on Rust 1.89.0.
+inventory is 494 cases with no skips, the difference being ten new regression
+cases (nine `rstest` functions, one of them a two-row table, plus the
+process-backed conflict and comma cases). Doctests remain at 28 passed with
+four ignored. The localized help, version, and parse-error snapshots are
+unchanged. All nine repository gates pass on the final tree, including
+`make lint` with Rustdoc, Clippy, and Whitaker, and `make msrv-check` on Rust
+1.89.0.
 
 Lesson: the manifest bump alone would not have adopted the release's `CsvEnv`
 contract, because the raw subcommand helper still built its environment layer
@@ -738,7 +739,7 @@ reading process state.
   `CsvEnv`. Corrected the import-size estimate and the alias applicability
   wording.
 - 2026-12-02: Marked the plan complete after all nine gates passed on the
-  final tree, and recorded the 492-case migrated inventory, the Rust 1.89.0
+  final tree, and recorded the 494-case migrated inventory, the Rust 1.89.0
   MSRV result, and the provider-selection lesson.
 - 2026-12-02: Addressed the first CodeRabbit round by naming the conflict case
   in the red-stage acceptance criterion and adding
