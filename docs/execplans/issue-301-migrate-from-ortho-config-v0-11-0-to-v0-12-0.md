@@ -170,8 +170,12 @@ one small adapter adjustment, so the code budget allows it.
   ignored; `make msrv-check` passed on rustc 1.89.0 (29483883e 2025-08-04);
   Rustdoc, Clippy, Whitaker, formatting, spelling, Markdown, and Mermaid checks
   passed.
-- [ ] Publish the draft PR, clear CodeRabbit findings, and merge at
-  equilibrium.
+- [x] (2026-12-02 17:23Z) Published draft PR #304 with the Lody session
+  reference and the full validation evidence. The final local CodeRabbit review
+  reports zero findings.
+- [ ] Hosted CI is blocked by the GitHub Actions major outage that began at
+  16:26Z. After recovery, run the hosted checks and assessments, mark the PR
+  ready, complete the formal review, and squash-merge at equilibrium.
 
 ## Surprises & discoveries
 
