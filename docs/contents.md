@@ -17,6 +17,8 @@ documentation set.
 - [User's guide](users-guide.md) explains the harness's user-facing workflows.
 - [OrthoConfig user's guide](ortho-config-users-guide.md) documents the
   configuration library integration.
+- [Imported OrthoConfig release documentation](ortho-config-imports.md)
+  records the immutable upstream copies and their link map.
 - [Replay matching guide](replay-matching-guide.md) explains replay matching
   behaviour and diagnostics.
 - [Testing guide](testing-guide.md) describes the repository's testing

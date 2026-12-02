@@ -231,10 +231,11 @@ one small adapter adjustment, so the code budget allows it.
   historical and remain untouched. Date/Author: 2026-12-02, implementation
   agent.
 - D2. Decision: leave the imported bytes unchanged and map relative links to
-  the immutable upstream commit in this plan. Rationale: byte-for-byte
-  provenance is an explicit requirement, and the upstream companion documents
-  do not belong to this consumer repository. Date/Author: 2026-12-02,
-  implementation agent.
+  the immutable upstream commit in this plan and in the discoverable
+  `docs/ortho-config-imports.md` index. Rationale: byte-for-byte provenance is
+  an explicit requirement, the upstream companion documents do not belong to
+  this consumer repository, and the index gives readers one mapping without
+  altering the copies. Date/Author: 2026-12-02, implementation agent.
 - D3. Decision: treat the v0.12.0 guide sections for `RequiredConfigSchema`,
   fail-closed selectors, Windows path shapes, `extends` depth, nested
   `cli(...)` keys, metadata literals, roff helpers, and generated documentation
@@ -629,8 +630,9 @@ A human can verify the migration by checking that:
 - `sha256sum -c` reports both imported documents `OK`.
 - `cargo metadata` and `cargo tree -i ortho_config` report only 0.12.0 for
   `ortho_config`, `ortho_config_macros`, and `ortho_l10n`.
-- The focused layering suite passes, including a sibling environment case
-  that failed on 0.11.0 and passes on 0.12.0.
+- The focused layering suite passes, including the scalar/object conflict case
+  that failed on 0.11.0 and passes on 0.12.0; the sibling cases remain as
+  regression checks.
 - The localization suites pass with their established snapshots and exact
   assertions, and the binary still writes help to stdout with status 0 and
   parse errors to stderr with status 2.
@@ -725,3 +727,7 @@ reading process state.
 - 2026-12-02: Marked the plan complete after all nine gates passed on the
   final tree, and recorded the 492-case migrated inventory, the Rust 1.89.0
   MSRV result, and the provider-selection lesson.
+- 2026-12-02: Addressed the first CodeRabbit round by naming the conflict case
+  in the red-stage acceptance criterion and adding
+  `docs/ortho-config-imports.md` as the discoverable link map, while keeping
+  the imported bytes immutable.
