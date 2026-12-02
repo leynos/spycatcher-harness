@@ -629,7 +629,7 @@ CLI localization responsibilities:
   locale flow with OrthoConfig's `LocalizeCmd::with_base("cli")` and
   `parse_localized_command(...)`. The project adapter applies that pass one
   command at a time so every command-copy lookup receives the legacy `$binary`
-  and `$version` interpolation arguments; the catalogue uses v0.10.0's
+  and `$version` interpolation arguments; the catalogue uses v0.12.0's
   `long_about` and `after_long_help` suffix spellings.
 - Fall back to `NoOpLocalizer` if localization resources fail to load, or when
   `SPYCATCHER_HARNESS_DISABLE_LOCALIZATION` explicitly opts out of CLI
@@ -655,6 +655,12 @@ sources explicitly. This uses the same `cmds.record`, `cmds.replay`, and
 `cmds.verify` namespaces and preserves `CLI > environment > files > defaults`
 precedence. Explicit values remain present even when they equal the
 application's default.
+
+Both loaders scan the prefixed environment with `CsvEnv`. Environment keys
+split on `__` into nested paths, sibling keys under a shared parent merge
+recursively, and a parent supplied both as a scalar and as an object is
+rejected with a diagnostic naming the conflicting path. Configuration conflicts
+therefore fail startup instead of depending on environment enumeration order.
 
 File format support notes:
 

@@ -5,7 +5,7 @@ This ExecPlan is a living document. The sections `Constraints`, `Tolerances`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS
+Status: COMPLETE
 
 Branch: `issue-301-migrate-from-ortho-config-v0-11-0-to-v0-12-0`
 
@@ -86,9 +86,10 @@ defaults for one of `record`, `replay`, or `verify`.
 
 Budgets are measured against `ecb3e011918a4d23d3171a6231e05086c64a7e9a` (the
 branch point) using `git diff --numstat`. ExecPlan files, including this one,
-are excluded from every count. The v0.10.0-to-v0.11.0 precedent recorded no
-budget increases because the source needed no adaptation; this migration may
-need a small adapter adjustment, so the code budget allows one.
+are excluded from every count. The v0.8.0-to-v0.10.0 precedent in
+`docs/execplans/issue-211-migrate-from-ortho-config-v0-8-0-to-v0-10-0.md`
+recorded no budget increases beyond its approved scope; this migration needs
+one small adapter adjustment, so the code budget allows it.
 
 - Files: more than 24 non-ExecPlan files changed triggers escalation.
 - Code: more than 600 net lines changed in `src/`, `tests/`, and executable
@@ -97,7 +98,7 @@ need a small adapter adjustment, so the code budget allows one.
   `Cargo.lock`, and `.github/` triggers escalation.
 - Documentation: more than 4500 net lines changed in `docs/`, excluding
   ExecPlan files, triggers escalation. The two immutable imports account for
-  approximately 3780 added lines.
+  approximately 1900 added lines, leaving room for the live-guide updates.
 - Interface: any public API change beyond the constraints above triggers
   escalation.
 - Dependencies: any dependency change other than the OrthoConfig family
@@ -148,13 +149,29 @@ need a small adapter adjustment, so the code budget allows one.
 - [x] (2026-12-02 12:35Z) Recorded compiler identity:
       `rustc 1.102.0-nightly (852931e6d 2026-12-01)`,
       `cargo 1.102.0-nightly (39eba940b 2026-11-27)`.
-- [ ] `EP-M1` Complete the baseline inventory (focused suites and full
-  `make test`) and record expected skips.
-- [ ] `EP-M2` Add the v0.12.0 regression tests, observe the intended red
-  results on 0.11.0, update the dependency graph to 0.12.0, and observe green.
-- [ ] `EP-M3` Update live documentation, run every repository gate on the
-  locked graph, validate the MSRV, publish the draft PR, clear CodeRabbit
-  findings, and merge at equilibrium.
+- [x] (2026-12-02 12:53Z) `EP-M1` baseline inventory complete on 0.11.0:
+  focused suites 79/79 with no skips; full `make test` 484/484 with no skips;
+  doctests 28 passed, 4 ignored. No baseline failures.
+- [x] (2026-12-02 13:05Z) `EP-M2` red stage: the new scalar/object conflict
+  case failed on 0.11.0 with
+  `invalid type: found string "not-an-object",
+  expected struct RecordUpstreamArgs`;
+  the five sibling, map, and alias cases already passed, confirming that
+  0.11.0 deep-merges siblings.
+- [x] (2026-12-02 13:20Z) `EP-M2` green stage: targeted `cargo update` moved
+  only `ortho_config`, `ortho_config_macros`, and `ortho_l10n` to 0.12.0. The
+  process-backed loader now uses `load_and_merge_subcommand_with_sources` with
+  `process_scan_env_source()`, so it shares `CsvEnv`'s merge and conflict rules
+  with the explicit-source loader. Focused result: 37/37 (32 unit cases plus 5
+  binary layering cases), no skips.
+- [x] (2026-12-02 15:27Z) `EP-M3` live documentation updated and all nine
+  repository gates passed sequentially on the locked graph. `make test`
+  reported 492/492 nextest cases with no skips and 28 doctests passed with four
+  ignored; `make msrv-check` passed on rustc 1.89.0 (29483883e 2025-08-04);
+  Rustdoc, Clippy, Whitaker, formatting, spelling, Markdown, and Mermaid checks
+  passed.
+- [ ] Publish the draft PR, clear CodeRabbit findings, and merge at
+  equilibrium.
 
 ## Surprises & discoveries
 
@@ -184,6 +201,25 @@ need a small adapter adjustment, so the code budget allows one.
   `ortho_config::...` imports remain valid, and the UFCS call
   `OrthoLocalizeCmd::with_base(command, base)` still resolves, but this is a
   compile risk to check first.
+- Observation: v0.11.0 already deep-merges sibling nested environment keys;
+  the v0.12.0 change visible at this boundary is the scalar/object conflict
+  diagnostic. Evidence: the five sibling, map, and alias cases passed on
+  0.11.0, while the conflict case failed. Impact: the conflict test is the true
+  red case; the sibling tests are regression guards.
+- Observation: the raw process-backed helper `load_and_merge_subcommand` built
+  its environment layer with figment's `Env`, not `CsvEnv`, so the v0.12.0
+  conflict rule initially applied only to the explicit-source loader. Evidence:
+  the process-backed conflict test exited 0 before the adapter change and
+  passed after switching to
+  `load_and_merge_subcommand_with_sources(..., process_scan_env_source())`.
+  Impact: the adapter now uses `CsvEnv` for both paths; a probe showed number
+  and boolean value parsing matches the previous process provider.
+- Observation: the migration guide's renamed-root Serde alias rule concerns
+  `#[serde(rename)]` plus `#[serde(alias)]` on a field name. This application's
+  only alias is an enum-variant value alias, so cross-layer acceptance is
+  tested but the renamed-root case is not applicable. Impact: recorded in the
+  applicability matrix; the unsupported-value case proves the higher layer's
+  value is deserialized.
 
 ## Decision log
 
@@ -206,19 +242,49 @@ need a small adapter adjustment, so the code budget allows one.
   surfaces exists in this application. Re-check each claim after the dependency
   bump rather than assuming it. Date/Author: 2026-12-02, implementation agent.
 - D4. Decision: add the new environment-merge and alias-precedence tests
-  before changing the dependency, so they fail on 0.11.0 for the intended
-  reason and pass on 0.12.0. Rationale: this is the only practical Red-Green
-  sequence for a dependency migration and it proves the tests detect the
-  behaviour the release changes. Date/Author: 2026-12-02, implementation agent.
+  before changing the dependency, so the conflict case fails on 0.11.0 for the
+  intended reason and passes on 0.12.0. Rationale: this is the only practical
+  Red-Green sequence for a dependency migration and it proves the test detects
+  the behaviour the release changes. Date/Author: 2026-12-02, implementation
+  agent.
 - D5. Decision: keep the Fluent isolation default unchanged unless a test
   proves the established output contract is broken. Rationale: the migration
   guide states that leaving the option unset preserves each bundle's setting,
   and the application's message identifiers and rendering path are otherwise
   unchanged. Date/Author: 2026-12-02, implementation agent.
+- D6. Decision: switch the process-backed loader to
+  `load_and_merge_subcommand_with_sources` with `process_scan_env_source()`, so
+  both loaders scan the prefixed environment with `CsvEnv`. Rationale:
+  v0.12.0's sibling merge and scalar/object conflict contract lives in
+  `CsvEnv`; the raw convenience helper uses figment's `Env` and would leave the
+  normal CLI silently resolving conflicts. File discovery, precedence, key
+  splitting, and number/boolean scalar parsing are unchanged by the switch.
+  Date/Author: 2026-12-02, implementation agent.
 
 ## Outcomes & retrospective
 
-Initial draft. To be completed after `EP-M3`.
+The harness now builds, tests, and runs on OrthoConfig 0.12.0 with the same
+configuration, CLI, localization, and generated-output contracts. The targeted
+lockfile update changed only the three OrthoConfig packages; 144 other
+dependencies remained unchanged. Both the normal CLI and the explicit-source
+loader scan the prefixed environment with `CsvEnv`, so sibling nested keys
+merge and a scalar/object conflict exits 1 with a diagnostic naming the
+conflicting path. The imported v0.12.0 guides are byte-identical to the
+immutable upstream commit, and their relative links are mapped to that commit.
+
+The baseline nextest inventory was 484 cases with no skips; the migrated
+inventory is 492 cases with no skips, the difference being eight new regression
+cases (five `rstest` functions, one of them a two-row table, plus the
+process-backed case). Doctests remain at 28 passed with four ignored. The
+localized help, version, and parse-error snapshots are unchanged. All nine
+repository gates pass on the final tree, including `make lint` with Rustdoc,
+Clippy, and Whitaker, and `make msrv-check` on Rust 1.89.0.
+
+Lesson: the manifest bump alone would not have adopted the release's `CsvEnv`
+contract, because the raw subcommand helper still built its environment layer
+with figment's `Env`. Verifying which provider each application entry point
+actually used was the decisive migration step; the red conflict case and the
+process-backed probe exposed it.
 
 ## Context and orientation
 
@@ -260,11 +326,11 @@ Whitaker, YAML, actionlint, and the Python docstring gate), `make test`
 `make test-make-all`, `make spelling`, `make markdownlint`, and `make nixie`.
 
 Budget survey: the previous migration imported roughly 2600 documentation lines
-and changed a handful of source and test files. This migration imports 3780
-documentation lines and is expected to change one manifest line, one lockfile
-entry set, one adapter file at most, and two to four test files. The
-documentation budget therefore has less than 20 percent headroom, and the code
-budget is generous relative to the expected change.
+and changed a handful of source and test files. This migration imports roughly
+1900 documentation lines and changes one manifest line, one lockfile entry set,
+one adapter file, and four test files. The documentation budget therefore has
+substantial headroom, and the code budget is generous relative to the actual
+change.
 
 ## Conformance basis
 
@@ -293,8 +359,10 @@ Derived requirements and gaps:
   explicit CLI value equal to the application default.
 - `REQ-NESTED-ENV`: sibling nested environment keys coexist at any depth.
 - `REQ-CONFLICT`: scalar/object overlap is a visible error.
-- `REQ-ALIAS`: an accepted Serde spelling in a higher layer replaces a lower
-  layer's scalar value.
+- `REQ-ALIAS`: accepted enum-variant spellings cross layers, and the higher
+  layer's value is the one deserialized. The guide's renamed-root field case is
+  not applicable because this application has no `#[serde(rename)]` plus
+  `#[serde(alias)]` field.
 - `REQ-NAMESPACE`: no cross-subcommand leakage.
 - `REQ-LOCALIZATION`: unchanged catalogue identifiers, interpolation,
   streams, and exit statuses.
@@ -309,7 +377,7 @@ Trace links:
 REQ-DEP-012 -> EP-M2 -> `cargo metadata`/`cargo tree` evidence
 REQ-PRECEDENCE -> EP-M2 -> tests/cli_layering/cassette_precedence.rs
 REQ-NESTED-ENV -> EP-M2 -> tests/cli_layering/upstream_env.rs
-REQ-CONFLICT -> EP-M2 -> tests/cli_layering/error_reporting.rs
+REQ-CONFLICT -> EP-M2 -> tests/cli_layering/error_reporting.rs, tests/binary_cli_layering_e2e.rs
 REQ-ALIAS -> EP-M2 -> tests/cli_layering/upstream_env.rs
 REQ-NAMESPACE -> EP-M2 -> tests/cli_layering/cassette_precedence.rs
 REQ-LOCALIZATION -> EP-M2/EP-M3 -> tests/cli_localization_unit.rs, tests/binary_localization_e2e.rs
@@ -372,18 +440,20 @@ error, never a silent default.
 - `INV-NESTED-MERGE`: a new `rstest` module
   `tests/cli_layering/upstream_env.rs` with cases for two sibling leaves, a
   file-supplied object plus an environment-supplied sibling, and a nested map
-  leaf. Evidence: the case fails on 0.11.0 for the sibling-only expected
-  combination and passes on 0.12.0. Non-vacuity: the negative control is the
-  same fixture with only one sibling, which loads under both versions.
+  leaf. Evidence: all cases pass on both 0.11.0 and 0.12.0, confirming the
+  existing sibling contract is preserved. Non-vacuity: each case supplies at
+  least two distinct leaves so a wholesale replacement would fail it.
 - `INV-CONFLICT`: an `rstest` case in `tests/cli_layering/error_reporting.rs`
-  setting `..._UPSTREAM` to a scalar and `..._UPSTREAM__BASE_URL` to a URL.
-  Evidence: the load returns `CliConfigError::Merge` whose message names the
-  conflicting path. Non-vacuity: the sibling-only case loads successfully.
-- `REQ-ALIAS`: an `rstest` case in `tests/cli_layering/upstream_env.rs` where
-  the file names `kind = "open_router"` and the environment names
-  `KIND=openrouter`; the environment wins. Non-vacuity: the file-only case
-  yields `OpenRouter` too, so the test also asserts the layer source via a
-  distinct observable field (the base URL or API key environment name).
+  and a process-backed case in `tests/binary_cli_layering_e2e.rs`, each setting
+  `..._UPSTREAM` to a scalar and `..._UPSTREAM__BASE_URL` to a URL. Evidence:
+  the library load returns `CliConfigError::Merge` naming `upstream`, and the
+  child exits 1 with the conflict diagnostic on stderr. Non-vacuity: the
+  sibling-only cases load successfully under 0.12.0.
+- `REQ-ALIAS`: `rstest` cases in `tests/cli_layering/upstream_env.rs` where
+  the file and environment use the accepted `open_router` and `openrouter`
+  spellings in either order. Non-vacuity: a separate case sets the environment
+  spelling to an unsupported value and requires load failure, proving the
+  higher layer's value is the one deserialized.
 - `INV-NAMESPACE`: existing
   `record_only_values_do_not_leak_to_other_subcommands` parameterized case
   remains present and passes.
@@ -426,12 +496,17 @@ below in the final PR evidence.
 
 Add `tests/cli_layering/upstream_env.rs` with the nested-sibling and alias
 cases, extend `tests/cli_layering/error_reporting.rs` with the scalar/object
-conflict case, and wire the module into `tests/cli_layering_unit.rs`. Run the
-new tests on 0.11.0: the sibling-merge and conflict cases should fail because
-0.11.0 does not implement the v0.12.0 merge contract. Then change
-`ortho_config` to `"0.12.0"`, run a targeted lockfile update, and re-run the
-focused suite. If the adapter fails to compile, adjust only
-`src/cli/localize_cmd.rs` or `src/cli/localizer.rs` within the public contract.
+conflict case, add a process-backed conflict case to
+`tests/binary_cli_layering_e2e.rs`, and wire the module into
+`tests/cli_layering_unit.rs`. Run the new tests on 0.11.0: the conflict case
+fails because 0.11.0 lacks the v0.12.0 diagnostic; the sibling and alias cases
+already pass, confirming that 0.11.0 deep-merges siblings. Then change
+`ortho_config` to `"0.12.0"`, run a targeted lockfile update, and switch
+`src/cli/mod.rs` to `load_and_merge_subcommand_with_sources` with
+`process_scan_env_source()` so the process path uses `CsvEnv`, matching the
+explicit-source loader. Re-run the focused suite. If the localized Clap adapter
+also fails to compile, adjust only `src/cli/localize_cmd.rs` or
+`src/cli/localizer.rs` within the public contract.
 
 ### `EP-M3` Documentation and delivery closure
 
@@ -624,8 +699,12 @@ with default features preserved. The facade transitively supplies
 continues to import `Localizer`, `NoOpLocalizer`, `FluentLocalizer`,
 `LocalizationArgs`, `LanguageIdentifier`, `LocalizeCmd`,
 `parse_localized_command`, `Prefix`, `MapEnv`, `SharedEnvSource`,
-`SharedScanEnvSource`, `SubcommandFileContext`, `load_and_merge_subcommand`, and
-`load_and_merge_subcommand_with_sources_at` from `ortho_config`.
+`SharedScanEnvSource`, `SubcommandFileContext`,
+`load_and_merge_subcommand_with_sources`,
+`load_and_merge_subcommand_with_sources_at`, and `process_scan_env_source` from
+`ortho_config`. The process-backed and explicit-source loaders both use
+`CsvEnv` for the environment layer; file discovery remains process-backed for
+the normal CLI and fixture-controlled for the explicit-source loader.
 
 The reuse policy is unchanged: `src/cli/mod.rs` owns the process-backed loader,
 `src/cli/source_loader.rs` owns explicit-source injection,
@@ -638,3 +717,11 @@ reading process state.
 - 2026-12-02: Initial plan created after reconnaissance, tag resolution, and
   documentation import. Implementation proceeds under the user's explicit
   delivery instruction; baseline inventory is the next milestone.
+- 2026-12-02: Recorded the green baseline (79 focused, 484 full, 28 doctests
+  with 4 ignored), the red conflict case on 0.11.0, the targeted 0.12.0
+  lockfile update, and the decision to route the process-backed loader through
+  `CsvEnv`. Corrected the import-size estimate and the alias applicability
+  wording.
+- 2026-12-02: Marked the plan complete after all nine gates passed on the
+  final tree, and recorded the 492-case migrated inventory, the Rust 1.89.0
+  MSRV result, and the provider-selection lesson.

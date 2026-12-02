@@ -34,7 +34,7 @@ generated entries by hand.
 ### Toolchain requirements
 
 The crate declares `rust-version = "1.89.0"` and edition 2024. The floor is not
-arbitrary: `ortho_config` 0.10.0, which this project uses for layered
+arbitrary: `ortho_config` 0.12.0, which this project uses for layered
 subcommand configuration, requires a compiler at or above 1.89.0, so adopting
 that release also sets the application MSRV. CI enforces the floor by installing
 `1.89.0` and running `make msrv-check`, which passes the caller's `RUSTFLAGS`
@@ -43,7 +43,7 @@ through
 which also proves the lockfile resolves on the oldest supported compiler.
 
 Development uses the nightly pinned in `rust-toolchain.toml`
-(`nightly-2026-10-30`) with the `rustfmt` and `clippy` components, so every
+(`nightly-2026-12-02`) with the `rustfmt` and `clippy` components, so every
 contributor formats and lints with the same compiler. Keep that pin, the
 `rust-version` field, and this section in step whenever either moves.
 
@@ -347,7 +347,9 @@ can back both capabilities: file discovery performs named lookups, while the
 subcommand merge scans only values under `SPYCATCHER_HARNESS_`. The independent
 capabilities keep file-path selection separate from configuration merging.
 Layer precedence and the `cmds.record`, `cmds.replay`, and `cmds.verify`
-namespaces match the process-backed path.
+namespaces match the process-backed path. Both loaders use `CsvEnv` for the
+environment layer, so sibling nested keys merge and a key supplied as both a
+scalar and an object fails with a diagnostic naming the conflicting path.
 
 CLI argument/help modules remain at `src/cli_args.rs` and `src/cli_help.rs`,
 reached through `../` paths from `src/cli/mod.rs`.
@@ -845,10 +847,10 @@ requires; only then update the routing contracts.
 
 [adr-0004]: https://github.com/leynos/concordat/blob/main/docs/adrs/adr-0004-cranelift-is-not-part-of-the-rust-build-standard.md
 
-The pinned toolchain is now `nightly-2026-10-30`. No measurement has been taken
-on it: both observations above were made on `nightly-2026-02-26`, and the
-exception stands on them until the 14 May 2027 revisit, when the suite is
-re-measured under both backends.
+The pinned toolchain is now `nightly-2026-12-02`. No measurement has been taken
+on it for the Cranelift comparison: both observations above were made on
+`nightly-2026-02-26`, and the exception stands on them until the 14 May 2027
+revisit, when the suite is re-measured under both backends.
 
 ## YAML lint
 

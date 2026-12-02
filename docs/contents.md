@@ -38,6 +38,8 @@ documentation set.
   covers the migration to OrthoConfig v0.9.0.
 - [OrthoConfig v0.10.0 migration guide](ortho-config-v0-10-0-migration-guide.md)
   covers the migration to OrthoConfig v0.10.0.
+- [OrthoConfig v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md)
+  covers the migration to OrthoConfig v0.12.0.
 
 ## Design, decisions, and delivery
 
@@ -71,3 +73,4 @@ validation evidence.
 - [2.1.2: OpenRouter comment-frame replay](execplans/2-1-2-preserve-and-replay-open-router-comment-frames.md)
 - [Adopt OrthoConfig v0.8.0](execplans/adopt-ortho-config-v0-8-0.md)
 - [Migrate OrthoConfig v0.8.0 to v0.10.0](execplans/issue-211-migrate-from-ortho-config-v0-8-0-to-v0-10-0.md)
+- [Migrate OrthoConfig v0.11.0 to v0.12.0](execplans/issue-301-migrate-from-ortho-config-v0-11-0-to-v0-12-0.md)

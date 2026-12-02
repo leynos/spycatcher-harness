@@ -389,8 +389,9 @@ its argument, discovery, and environment sources can instead use
 Pass the argument iterator, an `ortho_config::Localizer` for help and
 parse-error text, a `SubcommandFileContext` for the base directory and named
 discovery lookups, and a `SharedScanEnvSource` for prefixed configuration
-environment values. The loader applies the same subcommand mapping and
-`CLI > environment > config files > defaults` precedence.
+environment values. The loader applies the same subcommand mapping,
+`CLI > environment > config files > defaults` precedence, and nested-key merge
+and scalar/object conflict rules as the process-backed loader.
 
 `MapEnv` can provide both source capabilities in isolated tests or embedded
 applications. Set absolute `XDG_CONFIG_HOME` and `XDG_CONFIG_DIRS` values in
@@ -483,7 +484,13 @@ SPYCATCHER_HARNESS_CMDS_REPLAY_LOCALIZATION__FALLBACK_LOCALE=en-US
 ```
 
 Nested environment keys use a double underscore between path segments. For
-example, `LOCALIZATION__LOCALE` maps to `cmds.<subcommand>.localization.locale`.
+example, `LOCALIZATION__LOCALE` maps to
+`cmds.<subcommand>.localization.locale`. Sibling keys under the same parent
+merge, so `SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL` and
+`SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__API_KEY_ENV` can both apply. A parent
+key supplied both as a scalar and as an object is a configuration error:
+startup fails and the diagnostic names the conflicting path. Remove or rename
+the unintended variable rather than relying on environment enumeration order.
 
 ### CLI usage examples
 
