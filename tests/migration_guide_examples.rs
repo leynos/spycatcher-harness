@@ -20,6 +20,7 @@ use ortho_config::{
     SharedScanEnvSource,
     SubcommandFileContext,
 };
+use rstest::rstest;
 use spycatcher_harness::{
     HarnessConfig,
     cli::{CliConfigError, load_subcommand_config_from_iter_with_sources},
@@ -51,15 +52,15 @@ fn guide_examples_are_marked_and_unique() -> Result<()> {
             ],
         "unexpected tested-example identifiers: {identifiers:?}"
     );
-    for (identifier, example) in &examples {
+    for (identifier, marked) in &examples {
         ensure!(
-            !example.body.trim().is_empty(),
+            !marked.body.trim().is_empty(),
             "tested example `{identifier}` is empty"
         );
         ensure!(
-            matches!(example.language.as_str(), "sh" | "toml"),
+            matches!(marked.language.as_str(), "sh" | "toml"),
             "tested example `{identifier}` has unexpected language `{}`",
-            example.language
+            marked.language
         );
     }
     Ok(())
@@ -68,9 +69,7 @@ fn guide_examples_are_marked_and_unique() -> Result<()> {
 /// Proves the scalar-parent example fails with the documented conflict.
 #[test]
 fn scalar_parent_example_fails_with_a_conflict() -> Result<()> {
-    let examples = load_examples(GUIDE)?;
-    let scalar = example(&examples, "migration-scalar-parent")?;
-    let vars = shell_environment(scalar)?;
+    let vars = shell_vars("migration-scalar-parent")?;
     ensure!(
         vars.iter().any(
             |(key, value)| key == "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM"
@@ -79,8 +78,7 @@ fn scalar_parent_example_fails_with_a_conflict() -> Result<()> {
         "the scalar-parent example should set the scalar parent"
     );
 
-    let temp_dir = tempfile::tempdir().wrap_err("create fixture directory")?;
-    let result = load_with_base(&["spycatcher-harness", "record"], temp_dir.path(), &vars);
+    let result = load_record(&vars)?;
     let Err(CliConfigError::Merge {
         subcommand,
         message,
@@ -99,59 +97,51 @@ fn scalar_parent_example_fails_with_a_conflict() -> Result<()> {
     Ok(())
 }
 
-/// Proves the nested-leaves example loads the upstream URL.
-#[test]
-fn nested_leaves_example_loads() -> Result<()> {
-    let examples = load_examples(GUIDE)?;
-    let nested = example(&examples, "migration-nested-leaves")?;
-    let vars = shell_environment(nested)?;
+/// One repaired-environment example and the key it must remove.
+struct RepairedExampleCase {
+    /// Identifier of the marked example to load.
+    identifier: &'static str,
+    /// Environment key that the repair removes.
+    replaced_key: &'static str,
+    /// Failure message when the key is still present.
+    expectation: &'static str,
+}
+
+/// Proves each repaired example loads the documented upstream URL.
+#[rstest]
+#[case::nested_leaves(RepairedExampleCase {
+    identifier: "migration-nested-leaves",
+    replaced_key: "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM",
+    expectation: "the nested-leaves example should remove the scalar parent",
+})]
+#[case::inline_object(RepairedExampleCase {
+    identifier: "migration-inline-object",
+    replaced_key: "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL",
+    expectation: "the inline-object example should replace the nested leaf",
+})]
+fn repaired_environment_example_loads(#[case] case: RepairedExampleCase) -> Result<()> {
+    let RepairedExampleCase {
+        identifier,
+        replaced_key,
+        expectation,
+    } = case;
+    let vars = shell_vars(identifier)?;
     ensure!(
-        !vars
-            .iter()
-            .any(|(key, _)| key == "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM"),
-        "the nested-leaves example should remove the scalar parent"
+        !vars.iter().any(|(key, _)| key == replaced_key),
+        "{expectation}"
     );
 
-    let temp_dir = tempfile::tempdir().wrap_err("create fixture directory")?;
-    let loaded = load_with_base(&["spycatcher-harness", "record"], temp_dir.path(), &vars)?;
-
+    let loaded = load_record(&vars)??;
     ensure!(
         loaded.mode == config::Mode::Record,
         "the example selects record"
     );
     let upstream = loaded
         .upstream
-        .ok_or_else(|| eyre::eyre!("the nested-leaves example should configure upstream"))?;
+        .ok_or_else(|| eyre::eyre!("`{identifier}` should configure upstream"))?;
     ensure!(
         upstream.base_url == Url::parse("https://api.example.com")?,
-        "the nested base URL should survive: {}",
-        upstream.base_url
-    );
-    Ok(())
-}
-
-/// Proves the inline-object example loads the upstream URL.
-#[test]
-fn inline_object_example_loads() -> Result<()> {
-    let examples = load_examples(GUIDE)?;
-    let inline = example(&examples, "migration-inline-object")?;
-    let vars = shell_environment(inline)?;
-    ensure!(
-        !vars
-            .iter()
-            .any(|(key, _)| key == "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL"),
-        "the inline-object example should replace the nested leaf"
-    );
-
-    let temp_dir = tempfile::tempdir().wrap_err("create fixture directory")?;
-    let loaded = load_with_base(&["spycatcher-harness", "record"], temp_dir.path(), &vars)?;
-
-    let upstream = loaded
-        .upstream
-        .ok_or_else(|| eyre::eyre!("the inline-object example should configure upstream"))?;
-    ensure!(
-        upstream.base_url == Url::parse("https://api.example.com")?,
-        "the inline object should supply the base URL: {}",
+        "`{identifier}` should load its documented base URL: {}",
         upstream.base_url
     );
     Ok(())
@@ -189,6 +179,26 @@ fn chain_examples_load_within_the_limit() -> Result<()> {
         loaded.cassette_name
     );
     Ok(())
+}
+
+/// Returns the environment described by one marked shell example.
+fn shell_vars(identifier: &str) -> Result<Vec<(String, String)>> {
+    let examples = load_examples(GUIDE)?;
+    let marked = example(&examples, identifier)?;
+    shell_environment(marked)
+}
+
+/// Runs the marked example's environment through the record loader.
+///
+/// The inner result keeps the typed configuration error so the conflict test
+/// can assert the `CliConfigError::Merge` variant.
+fn load_record(vars: &[(String, String)]) -> Result<Result<HarnessConfig, CliConfigError>> {
+    let temp_dir = tempfile::tempdir().wrap_err("create fixture directory")?;
+    Ok(load_with_base(
+        &["spycatcher-harness", "record"],
+        temp_dir.path(),
+        vars,
+    ))
 }
 
 /// Returns one marked example by identifier.
