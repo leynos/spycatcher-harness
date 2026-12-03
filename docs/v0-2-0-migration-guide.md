@@ -63,7 +63,28 @@ the file that would exceed the limit. The diagnostic lists the resolved chain
 in order, ending with the file that exceeded the limit; use that list to
 identify intermediate files to collapse.
 
-Place the shared values in the next file and remove the redundant link:
+### Before: a redundant link
+
+<!-- tested-example: migration-chain-before-root -->
+```toml
+# .spycatcher_harness.toml
+extends = "team/defaults.toml"
+```
+
+<!-- tested-example: migration-chain-before-parent -->
+```toml
+# team/defaults.toml
+extends = "shared.toml"
+```
+
+<!-- tested-example: migration-chain-before-shared -->
+```toml
+# team/shared.toml
+[cmds.replay]
+cassette_name = "from_shared_defaults"
+```
+
+### After: one fewer link
 
 <!-- tested-example: migration-chain-root -->
 ```toml
@@ -78,9 +99,11 @@ extends = "team/defaults.toml"
 cassette_name = "from_shared_defaults"
 ```
 
-The first file is discovered in the project directory and extends a file one
-directory below it. `extends` paths resolve relative to the including file, so
-a file in `team/` names a sibling as `shared.toml`, not `team/shared.toml`.
+The first chain loads the value through two links; the second keeps the same
+value with one link, leaving room under the 64-file limit. Repeat the collapse
+until every chain has at most 64 files. `extends` paths resolve relative to the
+including file, so a file in `team/` names a sibling as `shared.toml`, not
+`team/shared.toml`.
 
 ## What does not need to change
 

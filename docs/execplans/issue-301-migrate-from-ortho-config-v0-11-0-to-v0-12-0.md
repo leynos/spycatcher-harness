@@ -517,11 +517,13 @@ error, never a silent default.
   enforced rather than silently ignored.
 - `REQ-DOCS-EXAMPLES`: `tests/migration_guide_examples.rs` loads
   `docs/v0-2-0-migration-guide.md` through the strict marker loader in
-  `tests/migration_guide/support.rs`, runs the three shell examples through the
-  explicit-source loader, and writes the two marked TOML files into a fixture
-  directory. Non-vacuity: the scalar-parent example must fail with
-  `CliConfigError::Merge`, while both After examples must load their documented
-  values, so a copied or drift-prone guide fails the suite.
+  `tests/migration_guide/support.rs`, runs the scalar-parent example and both
+  corrective examples through the explicit-source loader, and loads the
+  three-file before chain and two-file after chain from fixture directories.
+  Non-vacuity: each corrective example is applied to the scalar-parent
+  environment and must remove the key it names, the scalar-parent example must
+  fail with `CliConfigError::Merge`, and both chain shapes must load the same
+  ancestor value, so a copied or drift-prone guide fails the suite.
 - `INV-NAMESPACE`: existing
   `record_only_values_do_not_leak_to_other_subcommands` parameterized case
   remains present and passes.

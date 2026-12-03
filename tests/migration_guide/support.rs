@@ -119,12 +119,26 @@ fn fence_language(line: &str) -> Option<String> {
 /// For example, an example containing
 /// `export APP_PORT="8080"` yields `[("APP_PORT", "8080")]`.
 pub fn shell_environment(example: &MarkedExample) -> Result<Vec<(String, String)>> {
+    let mut environment = BTreeMap::new();
+    apply_shell_environment(example, &mut environment)?;
+    Ok(environment.into_iter().collect())
+}
+
+/// Applies a marked shell example to an existing environment.
+///
+/// Applying a corrective example to the conflicting environment proves its
+/// `unset` statements remove the variable they name; parsing it alone would
+/// still pass if the removal step were deleted. For example, applying
+/// `unset APP_HOST` to `{APP_HOST: "old"}` leaves an empty environment.
+pub fn apply_shell_environment(
+    example: &MarkedExample,
+    environment: &mut BTreeMap<String, String>,
+) -> Result<()> {
     ensure!(
         example.language == "sh",
         "expected a sh example, found `{}`",
         example.language
     );
-    let mut environment = BTreeMap::new();
     for line in example.body.lines() {
         let statement = line.trim();
         if statement.is_empty() || statement.starts_with('#') {
@@ -141,7 +155,7 @@ pub fn shell_environment(example: &MarkedExample) -> Result<Vec<(String, String)
             bail!("unsupported shell statement: {statement}");
         }
     }
-    Ok(environment.into_iter().collect())
+    Ok(())
 }
 
 /// Removes the quoting from one shell value.

@@ -31,10 +31,21 @@ use url::Url;
 #[path = "migration_guide/support.rs"]
 mod support;
 
-use support::{MarkedExample, load_examples, shell_environment};
+use support::{MarkedExample, apply_shell_environment, load_examples, shell_environment};
 
 /// Guide under test, relative to the crate manifest directory.
 const GUIDE: &str = "docs/v0-2-0-migration-guide.md";
+
+/// One environment as name-value pairs.
+type Environment = Vec<(String, String)>;
+
+/// The conflicting environment and the same environment after one repair.
+struct RepairedEnvironment {
+    /// Environment described by the scalar-parent example.
+    conflict: Environment,
+    /// Environment after applying the corrective example.
+    corrected: Environment,
+}
 
 /// Proves every fence is marked, unique, and in a supported language.
 #[test]
@@ -44,6 +55,9 @@ fn guide_examples_are_marked_and_unique() -> Result<()> {
     ensure!(
         identifiers
             == [
+                "migration-chain-before-parent",
+                "migration-chain-before-root",
+                "migration-chain-before-shared",
                 "migration-chain-parent",
                 "migration-chain-root",
                 "migration-inline-object",
@@ -125,13 +139,20 @@ fn repaired_environment_example_loads(#[case] case: RepairedExampleCase) -> Resu
         replaced_key,
         expectation,
     } = case;
-    let vars = shell_vars(identifier)?;
+    let repaired = repaired_vars(identifier)?;
     ensure!(
-        !vars.iter().any(|(key, _)| key == replaced_key),
+        repaired.conflict.iter().any(|(key, _)| key == replaced_key),
+        "the conflicting environment should start with `{replaced_key}`"
+    );
+    ensure!(
+        !repaired
+            .corrected
+            .iter()
+            .any(|(key, _)| key == replaced_key),
         "{expectation}"
     );
 
-    let loaded = load_record(&vars)??;
+    let loaded = load_record(&repaired.corrected)??;
     ensure!(
         loaded.mode == config::Mode::Record,
         "the example selects record"
@@ -147,45 +168,79 @@ fn repaired_environment_example_loads(#[case] case: RepairedExampleCase) -> Resu
     Ok(())
 }
 
-/// Proves the two marked chain files load and merge ancestor values.
+/// Proves the before and after chains load the same ancestor value.
 #[test]
-fn chain_examples_load_within_the_limit() -> Result<()> {
+fn chain_examples_preserve_values_before_and_after_collapse() -> Result<()> {
     let examples = load_examples(GUIDE)?;
-    let root_example = example(&examples, "migration-chain-root")?;
-    let parent_example = example(&examples, "migration-chain-parent")?;
-    ensure!(
-        root_example.language == "toml" && parent_example.language == "toml",
-        "the chain examples should be TOML"
-    );
+    let before = load_chain(
+        &examples,
+        &[
+            ("migration-chain-before-root", ".spycatcher_harness.toml"),
+            ("migration-chain-before-parent", "team/defaults.toml"),
+            ("migration-chain-before-shared", "team/shared.toml"),
+        ],
+    )?;
+    let after = load_chain(
+        &examples,
+        &[
+            ("migration-chain-root", ".spycatcher_harness.toml"),
+            ("migration-chain-parent", "team/defaults.toml"),
+        ],
+    )?;
 
+    for (label, loaded) in [("before", &before), ("after", &after)] {
+        ensure!(
+            loaded.mode == config::Mode::Replay,
+            "the {label} chain selects replay"
+        );
+        ensure!(
+            loaded.cassette_name == "from_shared_defaults",
+            "the {label} chain should supply the cassette name, got {:?}",
+            loaded.cassette_name
+        );
+    }
+    Ok(())
+}
+
+/// Writes one marked chain into a fixture directory and loads it.
+fn load_chain(
+    examples: &BTreeMap<String, MarkedExample>,
+    files: &[(&str, &str)],
+) -> Result<HarnessConfig> {
     let temp_dir = tempfile::tempdir().wrap_err("create fixture directory")?;
     let utf8_path = Utf8Path::from_path(temp_dir.path())
         .ok_or_else(|| eyre::eyre!("fixture path is not UTF-8"))?;
     let root =
         Dir::open_ambient_dir(utf8_path, ambient_authority()).wrap_err("open fixture directory")?;
     root.create_dir("team").wrap_err("create team directory")?;
-    write_example(&root, ".spycatcher_harness.toml", root_example)?;
-    write_example(&root, "team/defaults.toml", parent_example)?;
-
-    let loaded = load_with_base(&["spycatcher-harness", "replay"], temp_dir.path(), &[])?;
-
-    ensure!(
-        loaded.mode == config::Mode::Replay,
-        "the example selects replay"
-    );
-    ensure!(
-        loaded.cassette_name == "from_shared_defaults",
-        "the parent file should supply the cassette name, got {:?}",
-        loaded.cassette_name
-    );
-    Ok(())
+    for (identifier, name) in files {
+        write_example(&root, name, example(examples, identifier)?)?;
+    }
+    Ok(load_with_base(
+        &["spycatcher-harness", "replay"],
+        temp_dir.path(),
+        &[],
+    )?)
 }
 
 /// Returns the environment described by one marked shell example.
-fn shell_vars(identifier: &str) -> Result<Vec<(String, String)>> {
+fn shell_vars(identifier: &str) -> Result<Environment> {
     let examples = load_examples(GUIDE)?;
     let marked = example(&examples, identifier)?;
     shell_environment(marked)
+}
+
+/// Applies one corrective example to the conflicting environment.
+fn repaired_vars(identifier: &str) -> Result<RepairedEnvironment> {
+    let examples = load_examples(GUIDE)?;
+    let conflict = shell_environment(example(&examples, "migration-scalar-parent")?)?;
+    let correction = example(&examples, identifier)?;
+    let mut environment: BTreeMap<String, String> = conflict.iter().cloned().collect();
+    apply_shell_environment(correction, &mut environment)?;
+    Ok(RepairedEnvironment {
+        conflict,
+        corrected: environment.into_iter().collect(),
+    })
 }
 
 /// Runs the marked example's environment through the record loader.
