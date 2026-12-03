@@ -310,13 +310,13 @@ byte-identical to the immutable upstream commit, and their relative links are
 mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 507 cases with no skips, the difference being twenty-three new
-regression cases (fifteen functions: thirteen `rstest` functions, including
-four parameterized tables, plus two `proptest` properties). Doctests remain at
-28 passed with four ignored. The localized help, version, and parse-error
-snapshots are unchanged. All nine repository gates pass on the final tree,
-including `make lint` with Rustdoc, Clippy, and Whitaker, and `make msrv-check`
-on Rust 1.89.0.
+inventory is 512 cases with no skips, the difference being twenty-eight new
+regression cases (twenty functions: thirteen `rstest` functions, including four
+parameterized tables, two `proptest` properties, and five migration-guide
+example tests). Doctests remain at 28 passed with four ignored. The localized
+help, version, and parse-error snapshots are unchanged. All nine repository
+gates pass on the final tree, including `make lint` with Rustdoc, Clippy, and
+Whitaker, and `make msrv-check` on Rust 1.89.0.
 
 Lesson: a naive manifest bump would not adopt the release's conflict contract,
 and naively routing the process path through `CsvEnv` changed boolean-like
@@ -410,6 +410,8 @@ Derived requirements and gaps:
   streams, and exit statuses.
 - `REQ-DOCS-PROVENANCE`: immutable imports with recorded hashes and link
   mapping.
+- `REQ-DOCS-EXAMPLES`: every fenced example in the v0.2.0 migration guide is
+  marked with a unique identifier and exercised through the application loader.
 - `REQ-MSRV`: the locked graph checks on Rust 1.89.0.
 - `REQ-GATES`: every repository gate passes on the final head.
 
@@ -427,6 +429,7 @@ REQ-EXTENDS -> EP-M2 -> tests/cli_layering/extends_chain.rs
 REQ-NAMESPACE -> EP-M2 -> tests/cli_layering/cassette_precedence.rs
 REQ-LOCALIZATION -> EP-M2/EP-M3 -> tests/cli_localization_unit.rs, tests/binary_localization_e2e.rs
 REQ-DOCS-PROVENANCE -> EP-M1 -> SHA-256 checks and this plan's link map
+REQ-DOCS-EXAMPLES -> EP-M3 -> tests/migration_guide_examples.rs, tests/migration_guide/support.rs
 REQ-MSRV -> EP-M3 -> `make msrv-check`
 REQ-GATES -> EP-M3 -> sequential gate logs under /tmp
 ```
@@ -512,6 +515,13 @@ error, never a silent default.
   `tests/cli_layering/extends_chain.rs`. Non-vacuity: the 64-file case proves
   the inclusive bound still loads, and the 65-file case proves the limit is
   enforced rather than silently ignored.
+- `REQ-DOCS-EXAMPLES`: `tests/migration_guide_examples.rs` loads
+  `docs/v0-2-0-migration-guide.md` through the strict marker loader in
+  `tests/migration_guide/support.rs`, runs the three shell examples through the
+  explicit-source loader, and writes the two marked TOML files into a fixture
+  directory. Non-vacuity: the scalar-parent example must fail with
+  `CliConfigError::Merge`, while both After examples must load their documented
+  values, so a copied or drift-prone guide fails the suite.
 - `INV-NAMESPACE`: existing
   `record_only_values_do_not_leak_to_other_subcommands` parameterized case
   remains present and passes.
@@ -815,3 +825,6 @@ reading process state.
 - 2026-12-03: Added the v0.2.0 migration guide for the 64-file `extends` limit
   and the scalar/object environment conflict, linked it from the README and the
   user's guide, and indexed it in the documentation contents.
+- 2026-12-03: Marked every guide fence with a `tested-example` identifier,
+  added the strict loader and loader tests, and corrected the `extends`
+  relative-path example. The migrated inventory is now 512 cases.

@@ -29,17 +29,15 @@ _Table 1: Obligations when moving from v0.1.0 to v0.2.0._
 The loader now rejects a key that is supplied both as a scalar and as a nested
 object. The diagnostic names the conflicting path, such as `upstream`.
 
-### Before: a scalar parent with nested leaves
-
+<!-- tested-example: migration-scalar-parent -->
 ```sh
 export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM="not-an-object"
 export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL="https://api.example.com"
 ```
 
-### After: nested leaves only
-
 Keep the nested leaves and remove the scalar parent:
 
+<!-- tested-example: migration-nested-leaves -->
 ```sh
 unset SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM
 export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL="https://api.example.com"
@@ -47,6 +45,7 @@ export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL="https://api.example.co
 
 Alternatively, replace the scalar and every nested leaf with one inline object:
 
+<!-- tested-example: migration-inline-object -->
 ```sh
 unset SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL
 export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM='{base_url="https://api.example.com"}'
@@ -60,36 +59,28 @@ children.
 
 A configuration chain may now contain at most 64 files, counting the discovered
 file and every file reached through `extends`. The loader stops before reading
-the file that would exceed the limit.
+the file that would exceed the limit. The diagnostic lists the resolved chain
+in order, ending with the file that exceeded the limit; use that list to
+identify intermediate files to collapse.
 
-### Before: a chain that exceeds the limit
+Place the shared values in the next file and remove the redundant link:
 
+<!-- tested-example: migration-chain-root -->
 ```toml
 # .spycatcher_harness.toml
 extends = "team/defaults.toml"
-
-# team/defaults.toml
-extends = "team/shared.toml"
-
-# ... one link per file ...
 ```
 
-### After: a chain within the limit
-
-Merge the shared values into the next file in the chain and remove the
-redundant link, so the chain stays within 64 files:
-
+<!-- tested-example: migration-chain-parent -->
 ```toml
-# .spycatcher_harness.toml
-extends = "team/defaults.toml"
-
 # team/defaults.toml
 [cmds.replay]
 cassette_name = "from_shared_defaults"
 ```
 
-The diagnostic lists the resolved chain in order, ending with the file that
-exceeded the limit. Use that list to identify intermediate files to collapse.
+The first file is discovered in the project directory and extends a file one
+directory below it. `extends` paths resolve relative to the including file, so
+a file in `team/` names a sibling as `shared.toml`, not `team/shared.toml`.
 
 ## What does not need to change
 
