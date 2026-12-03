@@ -310,8 +310,8 @@ byte-identical to the immutable upstream commit, and their relative links are
 mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 502 cases with no skips, the difference being eighteen new
-regression cases (eleven `rstest` functions, including three parameterized
+inventory is 504 cases with no skips, the difference being twenty new
+regression cases (thirteen `rstest` functions, including three parameterized
 tables). Doctests remain at 28 passed with four ignored. The localized help,
 version, and parse-error snapshots are unchanged. All nine repository gates
 pass on the final tree, including `make lint` with Rustdoc, Clippy, and
@@ -790,7 +790,7 @@ reading process state.
   Figment value parsing on the process path with a pre-merge conflict scan,
   adding uppercase-boolean string regressions, correcting the inheritance
   applicability, and adding valid and over-limit `extends`-chain tests.
-- 2026-12-03: Addressed the final CodeRabbit round: consolidated the string
-  cassette-name table, corrected the design-document merge description, matched
-  environment prefixes case-insensitively, and accepted inline-object parents
-  alongside nested overrides.
+- 2026-12-03: Addressed the final CodeRabbit round by using `CsvEnv` as the
+  conflict validator, extracting the child-process fixture, consolidating the
+  string cassette-name table, correcting the design-document merge description,
+  and adding numeric-parent and nested inline-object collision regressions.
