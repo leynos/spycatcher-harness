@@ -12,6 +12,11 @@ Verify is currently a CLI-only command for cassette and configuration checks.
 > redaction defaults before the 0.1.0 release. See
 > [MIGRATION-0.1.0.md](../MIGRATION-0.1.0.md) before updating cassette
 > assertions or proxy-path tests.
+>
+> **Upcoming 0.2.0 changes:** the configuration loader now rejects a key
+> supplied both as a scalar and as a nested object, and `extends` chains longer
+> than 64 files. See the
+> [v0.2.0 migration guide](v0-2-0-migration-guide.md) before upgrading.
 
 ## Library API
 
@@ -389,8 +394,9 @@ its argument, discovery, and environment sources can instead use
 Pass the argument iterator, an `ortho_config::Localizer` for help and
 parse-error text, a `SubcommandFileContext` for the base directory and named
 discovery lookups, and a `SharedScanEnvSource` for prefixed configuration
-environment values. The loader applies the same subcommand mapping and
-`CLI > environment > config files > defaults` precedence.
+environment values. The loader applies the same subcommand mapping,
+`CLI > environment > config files > defaults` precedence, and nested-key merge
+and scalar/object conflict rules as the process-backed loader.
 
 `MapEnv` can provide both source capabilities in isolated tests or embedded
 applications. Set absolute `XDG_CONFIG_HOME` and `XDG_CONFIG_DIRS` values in
@@ -469,6 +475,11 @@ fallback_locale = "en-US"
 cassette_name = "verify_smoke"
 ```
 
+A discovered configuration file may name another file with the `extends` key;
+the named file's values are merged beneath the extending file's values. A
+single chain may name at most 64 files, and a deeper chain fails startup with an
+`extends chain exceeds the maximum depth` diagnostic.
+
 ### Environment variable shape
 
 Environment variables use the prefix `SPYCATCHER_HARNESS_CMDS_<SUBCOMMAND>_...`.
@@ -483,7 +494,13 @@ SPYCATCHER_HARNESS_CMDS_REPLAY_LOCALIZATION__FALLBACK_LOCALE=en-US
 ```
 
 Nested environment keys use a double underscore between path segments. For
-example, `LOCALIZATION__LOCALE` maps to `cmds.<subcommand>.localization.locale`.
+example, `LOCALIZATION__LOCALE` maps to
+`cmds.<subcommand>.localization.locale`. Sibling keys under the same parent
+merge, so `SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL` and
+`SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__API_KEY_ENV` can both apply. A parent
+key supplied both as a scalar and as an object is a configuration error:
+startup fails and the diagnostic names the conflicting path. Remove or rename
+the unintended variable rather than relying on environment enumeration order.
 
 ### CLI usage examples
 

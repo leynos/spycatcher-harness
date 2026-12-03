@@ -34,7 +34,7 @@ generated entries by hand.
 ### Toolchain requirements
 
 The crate declares `rust-version = "1.89.0"` and edition 2024. The floor is not
-arbitrary: `ortho_config` 0.10.0, which this project uses for layered
+arbitrary: `ortho_config` 0.12.0, which this project uses for layered
 subcommand configuration, requires a compiler at or above 1.89.0, so adopting
 that release also sets the application MSRV. CI enforces the floor by installing
 `1.89.0` and running `make msrv-check`, which passes the caller's `RUSTFLAGS`
@@ -43,7 +43,7 @@ through
 which also proves the lockfile resolves on the oldest supported compiler.
 
 Development uses the nightly pinned in `rust-toolchain.toml`
-(`nightly-2026-10-30`) with the `rustfmt` and `clippy` components, so every
+(`nightly-2026-12-02`) with the `rustfmt` and `clippy` components, so every
 contributor formats and lints with the same compiler. Keep that pin, the
 `rust-version` field, and this section in step whenever either moves.
 
@@ -279,6 +279,25 @@ Check the option explicitly. For a non-stream response, for example, assert
 guarantees an indexed response, use `expect` with an interaction-specific
 message rather than silently substituting a default.
 
+`tests/migration_guide_examples.rs` tests the published text of
+`docs/v0-2-0-migration-guide.md` rather than a copied fixture. Every fence in
+that guide is preceded by `<!-- tested-example: <identifier> -->`;
+`tests/migration_guide/support.rs` loads the Markdown and rejects an unmarked
+fence (backtick or tilde, including inside a blockquote), a missing or
+duplicate identifier, or an unterminated block. The tests run the shell
+examples through the explicit-source loader, apply each corrective example to
+the scalar-parent conflict environment, and load both the before-and-after
+`extends` chains. Add a marker and a test when adding a fence, and keep the
+identifiers unique.
+
+`tests/binary_cli_layering_e2e.rs` provides the `isolated_cli` `rstest` fixture
+for process-backed configuration cases. It owns a temporary directory, clears
+the child environment, pins `HOME` and both XDG roots under that directory, and
+forwards only the coverage profile. Each test adds its scenario variables and
+arguments to the returned `Command`. Use this fixture instead of mutating the
+test process environment; the child-process boundary is the accepted exemption
+that permits `Command::env_clear`.
+
 ## Module layout
 
 The library crate (`src/lib.rs`) contains the following top-level public and
@@ -316,6 +335,7 @@ their support modules rather than growing `src/cli/mod.rs`.
 | -------------------------- | -------------------------------------------------------------------------------- |
 | `src/cli/mod.rs`           | Public loader entry points and parse/merge orchestration                         |
 | `src/cli/config_build.rs`  | Private override application, locale validation and `HarnessConfig` construction |
+| `src/cli/env_conflicts.rs` | Process-backed `CsvEnv` scan that rejects scalar/object environment conflicts    |
 | `src/cli/source_loader.rs` | Explicit file and environment sources for embedding and isolated tests           |
 | `src/cli_args.rs`          | `LocalizationArgs` and `RecordUpstreamArgs` serializable merge shapes            |
 | `src/cli_help.rs`          | Stock long-form merge help used when CLI localization is disabled                |
@@ -347,7 +367,13 @@ can back both capabilities: file discovery performs named lookups, while the
 subcommand merge scans only values under `SPYCATCHER_HARNESS_`. The independent
 capabilities keep file-path selection separate from configuration merging.
 Layer precedence and the `cmds.record`, `cmds.replay`, and `cmds.verify`
-namespaces match the process-backed path.
+namespaces match the process-backed path. The explicit-source loader uses
+`CsvEnv` for the environment layer; the process-backed loader keeps Figment's
+value parsing and runs the same conflict check before merging. Both paths
+therefore reject a key supplied as both a scalar and an object with a
+diagnostic naming the conflicting path. The process-backed check accepts an
+injected scan source, so its property tests generate environments without
+mutating process state.
 
 CLI argument/help modules remain at `src/cli_args.rs` and `src/cli_help.rs`,
 reached through `../` paths from `src/cli/mod.rs`.
@@ -417,11 +443,12 @@ Test-module paths follow the source file that declares them:
 - `src/replay_tests/mod.rs` retains replay tests and its `concurrent_stream`
   child.
 - `tests/cli_layering_unit.rs` retains the property and parameterized layering
-  coverage. Its nested `tests/cli_layering/support.rs` provides a temporary
-  configuration directory, a closed `MapEnv`, fixture constants, and locale
-  strategies, with only parent-used items exposed through `pub(super)`. The BDD
-  suite uses the same source-injected helper. It is not a separate Cargo
-  integration-test crate.
+  coverage, including the nested `tests/cli_layering/upstream_env.rs` sibling
+  and deep-merge cases. Its nested `tests/cli_layering/support.rs` provides a
+  temporary configuration directory, a closed `MapEnv`, fixture constants, and
+  locale strategies, with only parent-used items exposed through `pub(super)`.
+  The BDD suite uses the same source-injected helper. It is not a separate
+  Cargo integration-test crate.
 - `tests/chat_completions_replay/harness_config.rs` is a private test-support
   module. Its `pub(super)` record/replay configuration builders are re-exported
   by `steps.rs` for chat replay and `stream_steps.rs`. The private
@@ -845,10 +872,10 @@ requires; only then update the routing contracts.
 
 [adr-0004]: https://github.com/leynos/concordat/blob/main/docs/adrs/adr-0004-cranelift-is-not-part-of-the-rust-build-standard.md
 
-The pinned toolchain is now `nightly-2026-10-30`. No measurement has been taken
-on it: both observations above were made on `nightly-2026-02-26`, and the
-exception stands on them until the 14 May 2027 revisit, when the suite is
-re-measured under both backends.
+The pinned toolchain is now `nightly-2026-12-02`. No measurement has been taken
+on it for the Cranelift comparison: both observations above were made on
+`nightly-2026-02-26`, and the exception stands on them until the 14 May 2027
+revisit, when the suite is re-measured under both backends.
 
 ## YAML lint
 

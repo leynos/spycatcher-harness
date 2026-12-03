@@ -4,6 +4,12 @@
 //! separate from domain logic. It uses `OrthoConfig` subcommand merging to
 //! apply precedence `CLI > env > config files > defaults` within each
 //! subcommand namespace (`cmds.record`, `cmds.replay`, `cmds.verify`).
+//!
+//! The explicit-source loader scans the prefixed environment with `CsvEnv`,
+//! which merges nested sibling keys and rejects a key supplied as both a
+//! scalar and an object. The process-backed loader keeps Figment's value
+//! parsing for compatibility and applies the same conflict rule through a
+//! pre-merge environment scan.
 
 use clap::{CommandFactory, Parser, Subcommand};
 use ortho_config::{Localizer, NoOpLocalizer, load_and_merge_subcommand, subcommand::Prefix};
@@ -17,6 +23,7 @@ mod cli_args;
 #[path = "../cli_help.rs"]
 mod cli_help;
 mod config_build;
+mod env_conflicts;
 #[path = "localization.rs"]
 pub mod localization;
 #[path = "localize_cmd.rs"]
@@ -28,6 +35,7 @@ mod source_loader;
 use cli_args::{LocalizationArgs, RecordUpstreamArgs};
 use cli_help::CLI_MERGE_HELP;
 use config_build::{to_record_config, to_replay_config, to_verify_config};
+use env_conflicts::validate_environment_conflicts;
 use localize_cmd::try_parse_localized_from_iter;
 pub use source_loader::load_subcommand_config_from_iter_with_sources;
 
@@ -167,6 +175,7 @@ where
     T: serde::de::DeserializeOwned + Serialize + Default + CommandFactory,
 {
     trace_subcommand_merge_start(subcommand);
+    validate_environment_conflicts(prefix, subcommand)?;
     let merged_args = load_and_merge_subcommand(prefix, args)
         .map_err(|error| merge_subcommand_failure(subcommand, error))?;
     trace_subcommand_merge_success(subcommand);

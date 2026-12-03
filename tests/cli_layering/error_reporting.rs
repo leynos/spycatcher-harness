@@ -8,6 +8,11 @@ use rstest::rstest;
 
 use super::support::load_with_sources;
 
+/// Environment key for the upstream object itself.
+const UPSTREAM_ENV: &str = "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM";
+/// Environment key for the upstream base URL leaf.
+const BASE_URL_ENV: &str = "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL";
+
 /// Proves an invalid CLI locale surfaces the field, value, and parser error.
 #[rstest]
 fn invalid_cli_locale_fails_loading() {
@@ -68,6 +73,37 @@ fn invalid_values_fail_loading() {
     insta::assert_snapshot!(
         error.to_string(),
         @"failed to merge layered config for `replay`: Failed to merge CLI with configuration: invalid socket address syntax for key \"LISTEN\" in `SPYCATCHER_HARNESS_CMDS_REPLAY_` environment variable(s)"
+    );
+}
+
+/// Proves a scalar parent and a nested child environment key fail visibly.
+///
+/// The diagnostic must name the conflicting path and both types; a silent
+/// winner would make configuration depend on environment enumeration order.
+#[rstest]
+fn scalar_and_object_environment_keys_conflict() {
+    let error = load_with_sources(
+        &["spycatcher-harness", "record"],
+        None,
+        &[
+            (UPSTREAM_ENV, "not-an-object"),
+            (BASE_URL_ENV, "https://example.invalid/api"),
+        ],
+    )
+    .expect_err("a scalar parent and object child must conflict");
+    let message = error.to_string();
+
+    assert!(
+        message.contains("conflicts"),
+        "expected a conflict diagnostic, got: {message}"
+    );
+    assert!(
+        message.contains("upstream"),
+        "diagnostic should name the conflicting path, got: {message}"
+    );
+    assert!(
+        message.contains("object") && message.contains("string"),
+        "diagnostic should name both conflicting types, got: {message}"
     );
 }
 

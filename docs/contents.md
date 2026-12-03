@@ -17,6 +17,8 @@ documentation set.
 - [User's guide](users-guide.md) explains the harness's user-facing workflows.
 - [OrthoConfig user's guide](ortho-config-users-guide.md) documents the
   configuration library integration.
+- [Imported OrthoConfig release documentation](ortho-config-imports.md)
+  records the immutable upstream copies and their link map.
 - [Replay matching guide](replay-matching-guide.md) explains replay matching
   behaviour and diagnostics.
 - [Testing guide](testing-guide.md) describes the repository's testing
@@ -38,6 +40,10 @@ documentation set.
   covers the migration to OrthoConfig v0.9.0.
 - [OrthoConfig v0.10.0 migration guide](ortho-config-v0-10-0-migration-guide.md)
   covers the migration to OrthoConfig v0.10.0.
+- [OrthoConfig v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md)
+  covers the migration to OrthoConfig v0.12.0.
+- [Spycatcher harness v0.2.0 migration guide](v0-2-0-migration-guide.md)
+  covers the 0.1.0-to-0.2.0 configuration changes.
 
 ## Design, decisions, and delivery
 
@@ -71,3 +77,4 @@ validation evidence.
 - [2.1.2: OpenRouter comment-frame replay](execplans/2-1-2-preserve-and-replay-open-router-comment-frames.md)
 - [Adopt OrthoConfig v0.8.0](execplans/adopt-ortho-config-v0-8-0.md)
 - [Migrate OrthoConfig v0.8.0 to v0.10.0](execplans/issue-211-migrate-from-ortho-config-v0-8-0-to-v0-10-0.md)
+- [Migrate OrthoConfig v0.11.0 to v0.12.0](execplans/issue-301-migrate-from-ortho-config-v0-11-0-to-v0-12-0.md)
