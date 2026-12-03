@@ -282,7 +282,9 @@ one small adapter adjustment, so the code budget allows it.
   switching the process path to `CsvEnv` parses `TRUE` and `False` as booleans,
   breaking string-valued configuration that Figment preserved as text. The
   pre-merge scan adopts v0.12.0's conflict contract without changing how
-  ordinary values are parsed. Date/Author: 2026-12-02, implementation agent.
+  ordinary values are parsed. It mirrors Figment's case-insensitive prefix
+  matching and accepts a parent whose value parses as an inline object.
+  Date/Author: 2026-12-02, implementation agent.
 - D7. Decision: retain the explicit-source subcommand provider's CSV parsing
   opt-out (`.csv(false)`) and add regression tests for comma-containing
   cassette names at both boundaries. Rationale: commas are valid cassette-name
@@ -308,8 +310,8 @@ byte-identical to the immutable upstream commit, and their relative links are
 mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 500 cases with no skips, the difference being sixteen new
-regression cases (twelve `rstest` functions, including two parameterized
+inventory is 502 cases with no skips, the difference being eighteen new
+regression cases (eleven `rstest` functions, including three parameterized
 tables). Doctests remain at 28 passed with four ignored. The localized help,
 version, and parse-error snapshots are unchanged. All nine repository gates
 pass on the final tree, including `make lint` with Rustdoc, Clippy, and
@@ -788,3 +790,7 @@ reading process state.
   Figment value parsing on the process path with a pre-merge conflict scan,
   adding uppercase-boolean string regressions, correcting the inheritance
   applicability, and adding valid and over-limit `extends`-chain tests.
+- 2026-12-03: Addressed the final CodeRabbit round: consolidated the string
+  cassette-name table, corrected the design-document merge description, matched
+  environment prefixes case-insensitively, and accepted inline-object parents
+  alongside nested overrides.

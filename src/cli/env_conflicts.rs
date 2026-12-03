@@ -5,10 +5,14 @@
 //! compatibility. This module scans the selected subcommand namespace before
 //! the merge so the same conflict contract applies without changing how
 //! ordinary values are parsed.
+//!
+//! Prefix matching is case-insensitive to mirror Figment's environment
+//! provider, and a parent whose value parses as an inline object is accepted
+//! alongside its nested overrides.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-use ortho_config::{process_scan_env_source, subcommand::Prefix};
+use ortho_config::{figment::value::Value, process_scan_env_source, subcommand::Prefix};
 
 use super::CliConfigError;
 
@@ -26,24 +30,29 @@ fn subcommand_environment_prefix(prefix: &Prefix, subcommand: &str) -> String {
     )
 }
 
-/// Rejects a parent key supplied both as a scalar and as an object.
+/// Rejects a scalar parent key that also has nested overrides.
 ///
 /// The process-backed loader keeps Figment's value parsing, so `CsvEnv` does
 /// not run on that path. Scanning the selected namespace before the merge
 /// preserves the v0.12.0 conflict contract without changing how ordinary
-/// values are parsed. For example, setting `..._UPSTREAM` and
-/// `..._UPSTREAM__BASE_URL` returns a merge error naming `upstream`.
+/// values are parsed. A parent whose value is an inline object merges with its
+/// nested overrides normally; only a scalar parent conflicts. For example,
+/// setting `..._UPSTREAM` to plain text alongside `..._UPSTREAM__BASE_URL`
+/// returns a merge error naming `upstream`.
 pub(super) fn validate_environment_conflicts(
     prefix: &Prefix,
     subcommand: &'static str,
 ) -> Result<(), CliConfigError> {
     let env_prefix = subcommand_environment_prefix(prefix, subcommand);
-    let mut paths = BTreeSet::new();
-    for (key, _value) in process_scan_env_source().scan() {
+    let mut paths = BTreeMap::new();
+    for (key, value) in process_scan_env_source().scan() {
         let key_text = key.to_string_lossy();
-        let Some(rest) = key_text.strip_prefix(&env_prefix) else {
+        let Some((prefix_text, rest)) = key_text.split_at_checked(env_prefix.len()) else {
             continue;
         };
+        if !prefix_text.eq_ignore_ascii_case(&env_prefix) {
+            continue;
+        }
         let segments = rest
             .split("__")
             .map(str::to_ascii_lowercase)
@@ -51,15 +60,19 @@ pub(super) fn validate_environment_conflicts(
         if segments.iter().any(String::is_empty) {
             continue;
         }
-        paths.insert(segments);
+        let parses_as_object = value
+            .to_string_lossy()
+            .parse::<Value>()
+            .is_ok_and(|parsed| matches!(parsed, Value::Dict(..)));
+        paths.insert(segments, parses_as_object);
     }
 
-    for path in &paths {
+    for path in paths.keys() {
         for depth in 1..path.len() {
             let Some(parent) = path.get(..depth) else {
                 continue;
             };
-            if paths.contains(parent) {
+            if paths.get(parent).is_some_and(|is_object| !is_object) {
                 return Err(environment_conflict_failure(subcommand, parent));
             }
         }

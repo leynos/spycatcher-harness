@@ -1221,11 +1221,11 @@ annotation documenting this rationale.
 
 Task 1.1.2 implements layered loading with OrthoConfig's subcommand merge
 helpers in the dedicated CLI adapter module (`src/cli/mod.rs`). The v0.12.0
-migration replaced the plain `load_and_merge_subcommand` call with
-`load_and_merge_subcommand_with_sources` and `process_scan_env_source()`, so
-the process-backed loader shares `CsvEnv`'s merge and conflict rules with the
-explicit-source loader. The implementation currently scopes file loading to the
-`cmds.<subcommand>` namespace plus subcommand-specific environment variables:
+migration keeps `load_and_merge_subcommand` for Figment value parsing and runs
+`validate_environment_conflicts` first, so the process-backed loader rejects
+scalar/object conflicts without adopting `CsvEnv`'s value parsing. The
+implementation currently scopes file loading to the `cmds.<subcommand>`
+namespace plus subcommand-specific environment variables:
 
 - `SPYCATCHER_HARNESS_CMDS_RECORD_*`
 - `SPYCATCHER_HARNESS_CMDS_REPLAY_*`

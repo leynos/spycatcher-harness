@@ -101,9 +101,19 @@ fn process_backed_cli_preserves_configuration_precedence(
 ///
 /// The child receives an isolated home and XDG roots, so only the variables
 /// this case sets can influence startup. A scalar parent and a nested child
-/// must fail loudly rather than let enumeration order choose a winner.
+/// must fail loudly rather than let enumeration order choose a winner. Figment
+/// matches environment prefixes case-insensitively, so the lower-case spelling
+/// must be validated too.
 #[rstest]
-fn process_backed_loader_reports_nested_environment_conflict() {
+#[case(RECORD_UPSTREAM_ENV, RECORD_UPSTREAM_BASE_URL_ENV)]
+#[case(
+    "spycatcher_harness_cmds_record_upstream",
+    "spycatcher_harness_cmds_record_upstream__base_url"
+)]
+fn process_backed_loader_reports_nested_environment_conflict(
+    #[case] parent_env: &str,
+    #[case] child_env: &str,
+) {
     let directory = tempfile::tempdir().expect("configuration directory should be created");
     let config_root = directory
         .path()
@@ -116,8 +126,8 @@ fn process_backed_loader_reports_nested_environment_conflict() {
         .env("HOME", directory.path())
         .env("XDG_CONFIG_HOME", config_root)
         .env("XDG_CONFIG_DIRS", config_root)
-        .env(RECORD_UPSTREAM_ENV, "not-an-object")
-        .env(RECORD_UPSTREAM_BASE_URL_ENV, "https://example.invalid/api")
+        .env(parent_env, "not-an-object")
+        .env(child_env, "https://example.invalid/api")
         .arg("record");
     coverage_profile::preserve_coverage_profile(&mut command);
     let output = command.output().expect("CLI process should execute");
@@ -142,13 +152,12 @@ fn process_backed_loader_reports_nested_environment_conflict() {
     );
 }
 
-/// Proves the process-backed loader keeps a comma inside a cassette name.
+/// Proves an inline-object parent merges with nested overrides.
 ///
-/// The subcommand environment provider disables CSV splitting, so a comma is
-/// part of the name. A successful start proves the value reached the
-/// configuration as one string rather than a list.
+/// The parent value is an object, not a scalar, so it does not conflict with
+/// the nested `base_url` leaf.
 #[rstest]
-fn process_backed_loader_keeps_comma_in_cassette_name() {
+fn process_backed_loader_accepts_object_parent_with_nested_override() {
     let directory = tempfile::tempdir().expect("configuration directory should be created");
     let config_root = directory
         .path()
@@ -161,38 +170,33 @@ fn process_backed_loader_keeps_comma_in_cassette_name() {
         .env("HOME", directory.path())
         .env("XDG_CONFIG_HOME", config_root)
         .env("XDG_CONFIG_DIRS", config_root)
+        .env(RECORD_UPSTREAM_ENV, "{api_key_env=\"OBJECT_KEY\"}")
         .env(RECORD_UPSTREAM_BASE_URL_ENV, "https://example.invalid/api")
-        .env(RECORD_CASSETTE_NAME_ENV, "session,a")
-        .arg("record");
+        .args(["record", "--listen", "127.0.0.1:0"]);
     coverage_profile::preserve_coverage_profile(&mut command);
     let output = command.output().expect("CLI process should execute");
 
     assert_eq!(
         output.status.code(),
         Some(0),
-        "a comma-containing cassette name should start successfully: {}",
+        "an object parent with a nested override should start: {}",
         String::from_utf8_lossy(&output.stderr)
-    );
-    let root = Utf8Path::from_path(directory.path())
-        .expect("temporary configuration path should be UTF-8");
-    let temp_dir = Dir::open_ambient_dir(root, ambient_authority())
-        .expect("temporary configuration directory should open");
-    assert!(
-        temp_dir.is_file("fixtures/llm/session,a"),
-        "the recorded cassette should use the comma-containing name"
     );
 }
 
-/// Proves the process loader preserves boolean-like string values.
+/// Proves the process loader preserves string cassette names.
 ///
 /// Figment parses only lowercase `true` and `false` as booleans; other
-/// spellings remain strings, so they must stay valid cassette names.
+/// spellings remain strings. A comma is data because the subcommand provider
+/// disables CSV splitting. Each case must start and create a cassette with the
+/// exact name.
 #[rstest]
 #[case("TRUE")]
 #[case("True")]
 #[case("FALSE")]
 #[case("False")]
-fn process_backed_loader_preserves_boolean_like_strings(#[case] cassette_name: &str) {
+#[case("session,a")]
+fn process_backed_loader_preserves_string_cassette_names(#[case] cassette_name: &str) {
     let directory = tempfile::tempdir().expect("configuration directory should be created");
     let config_root = directory
         .path()
@@ -207,7 +211,7 @@ fn process_backed_loader_preserves_boolean_like_strings(#[case] cassette_name: &
         .env("XDG_CONFIG_DIRS", config_root)
         .env(RECORD_UPSTREAM_BASE_URL_ENV, "https://example.invalid/api")
         .env(RECORD_CASSETTE_NAME_ENV, cassette_name)
-        .arg("record");
+        .args(["record", "--listen", "127.0.0.1:0"]);
     coverage_profile::preserve_coverage_profile(&mut command);
     let output = command.output().expect("CLI process should execute");
 
