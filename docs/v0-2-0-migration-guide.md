@@ -119,8 +119,8 @@ unchanged.
       share a subcommand key, and remove one of them.
 - [ ] Count the files in every `extends` chain, including the discovered file,
       and shorten any chain longer than 64 files.
-- [ ] Start the harness in each environment and confirm configuration loading
-      succeeds.
+- [ ] Start or verify each subcommand you use in each environment, because the
+      conflict scan reads only the selected subcommand's namespace.
 - [ ] Update tests or fixtures that relied on the earlier silent resolution.
 
 ## Common errors and fixes

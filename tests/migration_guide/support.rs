@@ -73,7 +73,7 @@ fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
             "tested example `{identifier}` must not use a blockquoted fence at line {}",
             fence_number + 1
         );
-        let (marker, language) = fence_language(fence_line).ok_or_else(|| {
+        let (marker, opening_run, language) = fence_language(fence_line).ok_or_else(|| {
             eyre::eyre!(
                 "tested example `{identifier}` must be followed immediately by a fence at line {}",
                 fence_number + 1
@@ -82,7 +82,7 @@ fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
         let mut body = String::new();
         let mut is_closed = false;
         for (_, body_line) in lines.by_ref() {
-            if is_closing_fence(MarkdownLine::new(body_line), marker) {
+            if is_closing_fence(MarkdownLine::new(body_line), marker, opening_run) {
                 is_closed = true;
                 break;
             }
@@ -143,28 +143,39 @@ fn fence_content(line: MarkdownLine<'_>) -> &str {
 
 /// Returns the fence marker and language of an opener, or `None`.
 ///
-/// Both CommonMark fence characters are recognized, so an unmarked tilde fence
-/// fails the same way as an unmarked backtick fence.
-fn fence_language(line: MarkdownLine<'_>) -> Option<(char, String)> {
+/// Both CommonMark fence characters are recognized. The entire opening run is
+/// removed before the language is read, and its length is returned so the
+/// closing fence can be required to match it.
+fn fence_language(line: MarkdownLine<'_>) -> Option<(char, usize, String)> {
     let text = line.as_str();
-    let (marker, rest) = if let Some(rest) = text.strip_prefix("```") {
-        ('`', rest)
-    } else {
-        let rest = text.strip_prefix("~~~")?;
-        ('~', rest)
-    };
+    let marker = text.chars().next()?;
+    if marker != '`' && marker != '~' {
+        return None;
+    }
+    let opening_run = text
+        .chars()
+        .take_while(|character| *character == marker)
+        .count();
+    if opening_run < 3 {
+        return None;
+    }
+    let rest = text.get(opening_run..)?;
     let language = rest.trim();
     if language.is_empty() {
         None
     } else {
-        Some((marker, language.to_owned()))
+        Some((marker, opening_run, language.to_owned()))
     }
 }
 
-/// Reports whether `line` closes the fence opened with `marker`.
-fn is_closing_fence(line: MarkdownLine<'_>, marker: char) -> bool {
+/// Reports whether `line` closes the fence opened with `marker` and `run`.
+fn is_closing_fence(line: MarkdownLine<'_>, marker: char, opening_run: usize) -> bool {
     let text = line.as_str();
-    text.len() >= 3 && text.chars().all(|character| character == marker)
+    let run = text
+        .chars()
+        .take_while(|character| *character == marker)
+        .count();
+    run >= opening_run && run == text.chars().count()
 }
 
 /// Parses a marked shell example into the environment it describes.
@@ -205,7 +216,13 @@ pub fn apply_shell_environment(
             let (name, value) = assignment
                 .split_once('=')
                 .ok_or_else(|| eyre::eyre!("unsupported export statement: {statement}"))?;
-            environment.insert(name.trim().to_owned(), unquote(value.trim())?);
+            ensure!(
+                !name.is_empty()
+                    && !name.chars().any(char::is_whitespace)
+                    && !value.starts_with(char::is_whitespace),
+                "unsupported export statement: {statement}"
+            );
+            environment.insert(name.to_owned(), unquote(value)?);
         } else {
             bail!("unsupported shell statement: {statement}");
         }
@@ -242,115 +259,4 @@ fn unquote(value: &str) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Negative cases for the tested-example loader.
-    //!
-    //! The guide currently uses backtick fences, but the loader must reject an
-    //! unmarked fence of either CommonMark character, blockquoted fences, and
-    //! unterminated shell quotes, and accept a marked tilde fence, so a future
-    //! guide cannot bypass the tested-example contract.
-
-    use eyre::{Result, bail, ensure};
-    use rstest::rstest;
-
-    use super::{parse_examples, shell_environment};
-
-    /// The stage that must reject an invalid example.
-    #[derive(Clone, Copy)]
-    enum RejectionStage {
-        /// `parse_examples` rejects the Markdown source.
-        Parse,
-        /// Parsing the example's shell environment rejects it.
-        Environment,
-    }
-
-    /// One invalid example and the diagnostic substring it must produce.
-    struct RejectedExampleCase {
-        /// Markdown source containing the invalid example.
-        source: &'static str,
-        /// Diagnostic substring the rejection must contain.
-        expected: &'static str,
-        /// Stage that must reject the example.
-        stage: RejectionStage,
-    }
-
-    /// Proves a marked tilde fence is parsed with its language and body.
-    #[test]
-    fn marked_tilde_fence_parses() -> Result<()> {
-        let examples = parse_examples(
-            "<!-- tested-example: demo -->\n~~~sh\nexport APP_PORT=\"8080\"\n~~~\n",
-        )?;
-        let demo = examples
-            .get("demo")
-            .ok_or_else(|| eyre::eyre!("missing demo example"))?;
-        ensure!(demo.language == "sh", "the fence language should be sh");
-        ensure!(
-            demo.body == "export APP_PORT=\"8080\"\n",
-            "the body should preserve the statement, got {:?}",
-            demo.body
-        );
-        Ok(())
-    }
-
-    /// Proves every invalid example is rejected at its documented stage.
-    #[rstest]
-    #[case::unmarked_backtick(RejectedExampleCase {
-        source: "```sh\nexport APP_PORT=\"8080\"\n```\n",
-        expected: "unmarked fenced example",
-        stage: RejectionStage::Parse,
-    })]
-    #[case::unmarked_tilde(RejectedExampleCase {
-        source: "~~~sh\nexport APP_PORT=\"8080\"\n~~~\n",
-        expected: "unmarked fenced example",
-        stage: RejectionStage::Parse,
-    })]
-    #[case::unmarked_blockquoted(RejectedExampleCase {
-        source: "> ~~~sh\n> echo untested\n> ~~~\n",
-        expected: "unmarked fenced example",
-        stage: RejectionStage::Parse,
-    })]
-    #[case::marked_blockquoted(RejectedExampleCase {
-        source: "<!-- tested-example: demo -->\n> ~~~sh\n> echo untested\n> ~~~\n",
-        expected: "blockquoted fence",
-        stage: RejectionStage::Parse,
-    })]
-    #[case::unmatched_double_quote(RejectedExampleCase {
-        source: "<!-- tested-example: demo -->\n```sh\nexport APP_PORT=\"8080\n```\n",
-        expected: "unterminated double-quoted",
-        stage: RejectionStage::Environment,
-    })]
-    #[case::unmatched_single_quote(RejectedExampleCase {
-        source: "<!-- tested-example: demo -->\n```sh\nexport APP_PORT='8080\n```\n",
-        expected: "unterminated single-quoted",
-        stage: RejectionStage::Environment,
-    })]
-    fn invalid_examples_are_rejected(#[case] case: RejectedExampleCase) -> Result<()> {
-        match case.stage {
-            RejectionStage::Parse => {
-                let Err(error) = parse_examples(case.source) else {
-                    bail!("the example should be rejected while parsing");
-                };
-                ensure!(
-                    error.to_string().contains(case.expected),
-                    "the parse error should contain {:?}: {error}",
-                    case.expected
-                );
-            }
-            RejectionStage::Environment => {
-                let examples = parse_examples(case.source)?;
-                let demo = examples
-                    .get("demo")
-                    .ok_or_else(|| eyre::eyre!("missing demo example"))?;
-                let Err(error) = shell_environment(demo) else {
-                    bail!("the example should be rejected while parsing its environment");
-                };
-                ensure!(
-                    error.to_string().contains(case.expected),
-                    "the environment error should contain {:?}: {error}",
-                    case.expected
-                );
-            }
-        }
-        Ok(())
-    }
-}
+mod support_tests;

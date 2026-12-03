@@ -310,7 +310,7 @@ byte-identical to the immutable upstream commit, and their relative links are
 mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 519 cases with no skips, the difference being thirty-five new
+inventory is 523 cases with no skips, the difference being thirty-nine new
 regression cases across the layering, property, and migration-guide suites.
 Doctests remain at 28 passed with four ignored. The localized help, version,
 and parse-error snapshots are unchanged. All nine repository gates pass on the
@@ -520,8 +520,10 @@ error, never a silent default.
   corrective examples through the explicit-source loader, and loads the
   three-file before chain and two-file after chain from fixture directories.
   Loader unit tests reject an unmarked backtick, tilde, or blockquoted fence,
-  reject a marked blockquoted fence, parse a marked tilde fence, and reject
-  unmatched single or double quotes in shell values. Non-vacuity: each
+  reject a marked blockquoted fence, parse a marked tilde fence, keep the
+  language of a longer opening run and require the closing run to match it,
+  reject unmatched single or double quotes in shell values, and reject
+  whitespace around an export assignment's equals sign. Non-vacuity: each
   corrective example is applied to the scalar-parent environment and must
   remove the key it names, the scalar-parent example must fail with
   `CliConfigError::Merge`, and both chain shapes must load the same ancestor
@@ -833,7 +835,7 @@ reading process state.
   user's guide, and indexed it in the documentation contents.
 - 2026-12-03: Marked every guide fence with a `tested-example` identifier,
   added the strict loader and loader tests, and corrected the `extends`
-  relative-path example. The migrated inventory is now 519 cases.
+  relative-path example. The migrated inventory is now 523 cases.
 - 2026-12-03: Documented the migration-guide example tooling and the
   isolated-process `isolated_cli` fixture in the developer's guide, clearing
   the final Developer Documentation pre-merge warning.
