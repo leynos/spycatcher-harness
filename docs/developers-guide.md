@@ -898,6 +898,60 @@ on it for the Cranelift comparison: both observations above were made on
 `nightly-2026-02-26`, and the exception stands on them until the 14 May 2027
 revisit, when the suite is re-measured under both backends.
 
+## Formal verification
+
+Verus proofs live under `verus/` and stay outside the Cargo workspace: Verus
+compiles its own files, so `cargo`, Clippy, and Whitaker never see them. Run
+the proofs with:
+
+```sh
+make install-verus   # once per machine: installs the pinned Verus release
+make verus
+```
+
+`make install-verus` unpacks the release into `.verus/<version>` below the
+repository root, which Git ignores. These commands target Linux x86-64: the
+pins name only the `x86-linux` Verus archive, so another host or architecture
+has no verified archive to install. Supporting another host means adding target
+selection and matching checksums upstream, in `rust-prover-tools`, not here.
+
+Both targets invoke the `prover-tools` command-line interface (CLI) from
+[`leynos/rust-prover-tools`](https://github.com/leynos/rust-prover-tools)
+through `uv tool run`, so no `prover-tools` command is needed on `PATH`. The
+revision is pinned once, in `PROVER_TOOLS_SOURCE` in the `Makefile`, and that
+literal is the only `rust-prover-tools` revision the repository names. Proof
+files are selected by `VERUS_FLAGS`, which names `verus/smoke/main.rs` until
+the SSE frame kernel's proof lands with roadmap item `2.1.3`. The smoke proof
+is deliberately trivial, so a failure points at the installation or the
+invocation instead of at a proof.
+
+`prover-tools verus run` reads the Rust toolchain the Verus release reports and
+installs it with `rustup` when it is missing. That toolchain is separate from
+the nightly in `rust-toolchain.toml`, and the proof run needs neither the build
+standard's flags nor the workspace's `target/` directory.
+
+Verus needs a satisfiability modulo theories (SMT) solver. A local `make verus`
+uses the Z3 binary the pinned Verus release carries beside `verus` and needs no
+further setup. Continuous integration installs Z3 separately through the pinned
+`install-prover-tools` action of `leynos/shared-actions` and passes its
+`z3-path` output as `VERUS_Z3_PATH`, which points Verus at that solver.
+
+The version and archive-digest pins live in `tools/verus/VERSION` and
+`tools/verus/SHA256SUMS`; bump them together after confirming that the existing
+proofs verify under the new release. Installation, download, and checksum logic
+belong to `rust-prover-tools` and the shared action. This repository therefore
+carries no installer script and no test of prover installation: concordat's
+`rust-prover-tooling` rule (PT-001 to PT-006) audits the pins and the workflow
+wiring, and a test that pinned their text would break on a reformat instead of
+proving behaviour.
+
+`make verus` is deliberately outside `make all`, `make test`, `make lint`, and
+the pull-request build gate. `.github/workflows/proofs.yml` runs it on a change
+to `verus/`, `tools/verus/`, the `Makefile`, or the workflow, on a weekly
+schedule, and on demand. When the SSE frame kernel's proof lands, the
+workflow's path filters must also name the kernel's source, so a change to it
+triggers the proof.
+
 ## YAML lint
 
 `make lint` runs `make yamllint` and `make actionlint` as prerequisites.

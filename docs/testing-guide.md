@@ -56,3 +56,7 @@ make fmt        # apply Rust and Markdown formatting
 ```
 
 See `AGENTS.md` for the full command expansions and commit gating requirements.
+
+Verus proofs run through `make verus`, which stays outside these gates; see
+[formal verification](developers-guide.md#formal-verification) in the
+developer's guide.
