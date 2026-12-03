@@ -1,5 +1,5 @@
 .PHONY: help all clean test build release lint interrogate msrv-check fmt check-fmt markdownlint nixie \
-	typecheck spelling test-workflow-contracts test-make-all
+	typecheck spelling test-workflow-contracts test-make-all install-verus verus
 
 
 TARGET ?= spycatcher-harness
@@ -77,6 +77,18 @@ CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
 	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
 	cv005-contracts
 
+# The estate prover toolchain: one installer and runner, pinned by commit, so
+# every repository obtains Verus the same way. This literal is the only
+# `rust-prover-tools` revision the repository names; concordat's
+# `rust-prover-tooling` rule (PT-001) requires it to equal the estate pin.
+# `make verus` stays out of `make all`, `make test` and `make lint`; the
+# `Proofs` workflow and an explicit local run are its only callers.
+PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029
+PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python 3.14 \
+	--from "$(PROVER_TOOLS_SOURCE)" prover-tools
+VERUS_FLAGS ?= --proof-file verus/smoke/main.rs
+VERUS_INSTALL_FLAGS ?=
+
 TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
@@ -153,6 +165,20 @@ spelling: ## Enforce en-GB-oxendict spelling
 
 nixie: ## Validate Mermaid diagrams
 	$(NIXIE) --no-sandbox
+
+# Prover provisioning and proof runs delegate to the pinned `prover-tools`
+# CLI. Installation, checksum verification and toolchain selection live there,
+# not in this repository, so these targets stay thin. Diagnostics go to
+# standard error; the proof's own output and exit status pass through.
+install-verus: ## Install the pinned Verus release for local proof runs
+	@printf 'prover-tools: source=%s\n' '$(PROVER_TOOLS_SOURCE)' >&2
+	@printf 'prover-tools: target=install-verus\n' >&2
+	@$(PROVER_TOOLS) verus install $(VERUS_INSTALL_FLAGS)
+
+verus: ## Run the Verus proofs (outside test and lint)
+	@printf 'prover-tools: source=%s\n' '$(PROVER_TOOLS_SOURCE)' >&2
+	@printf 'prover-tools: target=verus\n' >&2
+	@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | \
