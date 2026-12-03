@@ -310,12 +310,13 @@ byte-identical to the immutable upstream commit, and their relative links are
 mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 505 cases with no skips, the difference being twenty-one new
-regression cases (thirteen `rstest` functions, including four parameterized
-tables). Doctests remain at 28 passed with four ignored. The localized help,
-version, and parse-error snapshots are unchanged. All nine repository gates
-pass on the final tree, including `make lint` with Rustdoc, Clippy, and
-Whitaker, and `make msrv-check` on Rust 1.89.0.
+inventory is 507 cases with no skips, the difference being twenty-three new
+regression cases (fifteen functions: thirteen `rstest` functions, including
+four parameterized tables, plus two `proptest` properties). Doctests remain at
+28 passed with four ignored. The localized help, version, and parse-error
+snapshots are unchanged. All nine repository gates pass on the final tree,
+including `make lint` with Rustdoc, Clippy, and Whitaker, and `make msrv-check`
+on Rust 1.89.0.
 
 Lesson: a naive manifest bump would not adopt the release's conflict contract,
 and naively routing the process path through `CsvEnv` changed boolean-like
@@ -401,8 +402,9 @@ Derived requirements and gaps:
   layer's value is the one deserialized. The guide's renamed-root field case is
   not applicable because this application has no `#[serde(rename)]` plus
   `#[serde(alias)]` field.
-- `REQ-EXTENDS`: a valid `extends` chain merges ancestor values, and a chain
-  over 64 files fails with the documented depth diagnostic.
+- `REQ-EXTENDS`: a valid `extends` chain merges ancestor values, a chain of 64
+  files loads, and a chain of 65 files fails with the documented depth
+  diagnostic.
 - `REQ-NAMESPACE`: no cross-subcommand leakage.
 - `REQ-LOCALIZATION`: unchanged catalogue identifiers, interpolation,
   streams, and exit statuses.
@@ -417,7 +419,9 @@ Trace links:
 REQ-DEP-012 -> EP-M2 -> `cargo metadata`/`cargo tree` evidence
 REQ-PRECEDENCE -> EP-M2 -> tests/cli_layering/cassette_precedence.rs
 REQ-NESTED-ENV -> EP-M2 -> tests/cli_layering/upstream_env.rs
-REQ-CONFLICT -> EP-M2 -> tests/cli_layering/error_reporting.rs, tests/binary_cli_layering_e2e.rs
+REQ-CONFLICT -> EP-M2 -> tests/cli_layering/error_reporting.rs
+REQ-CONFLICT -> EP-M2 -> tests/binary_cli_layering_e2e.rs
+REQ-CONFLICT -> EP-M2 -> src/cli/env_conflicts.rs (proptest)
 REQ-ALIAS -> EP-M2 -> tests/cli_layering/upstream_env.rs
 REQ-EXTENDS -> EP-M2 -> tests/cli_layering/extends_chain.rs
 REQ-NAMESPACE -> EP-M2 -> tests/cli_layering/cassette_precedence.rs
@@ -486,10 +490,15 @@ error, never a silent default.
   least two distinct leaves so a wholesale replacement would fail it.
 - `INV-CONFLICT`: an `rstest` case in `tests/cli_layering/error_reporting.rs`
   and a process-backed case in `tests/binary_cli_layering_e2e.rs`, each setting
-  `..._UPSTREAM` to a scalar and `..._UPSTREAM__BASE_URL` to a URL. Evidence:
-  the library load returns `CliConfigError::Merge` naming `upstream`, and the
-  child exits 1 with the conflict diagnostic on stderr. Non-vacuity: the
-  sibling-only cases load successfully under 0.12.0.
+  `..._UPSTREAM` to a scalar and `..._UPSTREAM__BASE_URL` to a URL. Two
+  `proptest` properties in `src/cli/env_conflicts.rs` generate parent and child
+  path segments in upper and mixed case against an injected `MapEnv`. Evidence:
+  the library load returns `CliConfigError::Merge` naming `upstream`, the child
+  exits 1 with the conflict diagnostic on stderr, every generated scalar-parent
+  case returns `CliConfigError::Merge` naming the parent, and every generated
+  disjoint-sibling case merges. Non-vacuity: the sibling-only cases load
+  successfully under 0.12.0, and the generated properties vary names, depth,
+  and casing rather than replaying fixed examples.
 - `REQ-ALIAS`: `rstest` cases in `tests/cli_layering/upstream_env.rs` where
   the file and environment use the accepted `open_router` and `openrouter`
   spellings in either order. Non-vacuity: a separate case sets the environment
@@ -797,3 +806,7 @@ reading process state.
 - 2026-12-03: Moved the conflict-case documentation onto its test and pinned
   the inclusive 64-file inheritance boundary with 64-file success and 65-file
   failure cases.
+- 2026-12-03: Addressed the CodeRabbit pre-merge check warnings by documenting
+  `src/cli/env_conflicts.rs` in the developer's guide and adding injected-source
+  `proptest` properties for scalar-parent conflicts and disjoint siblings. The
+  migrated inventory is now 507 cases.

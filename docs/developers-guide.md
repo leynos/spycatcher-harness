@@ -316,6 +316,7 @@ their support modules rather than growing `src/cli/mod.rs`.
 | -------------------------- | -------------------------------------------------------------------------------- |
 | `src/cli/mod.rs`           | Public loader entry points and parse/merge orchestration                         |
 | `src/cli/config_build.rs`  | Private override application, locale validation and `HarnessConfig` construction |
+| `src/cli/env_conflicts.rs` | Process-backed `CsvEnv` scan that rejects scalar/object environment conflicts    |
 | `src/cli/source_loader.rs` | Explicit file and environment sources for embedding and isolated tests           |
 | `src/cli_args.rs`          | `LocalizationArgs` and `RecordUpstreamArgs` serializable merge shapes            |
 | `src/cli_help.rs`          | Stock long-form merge help used when CLI localization is disabled                |
@@ -351,7 +352,9 @@ namespaces match the process-backed path. The explicit-source loader uses
 `CsvEnv` for the environment layer; the process-backed loader keeps Figment's
 value parsing and runs the same conflict check before merging. Both paths
 therefore reject a key supplied as both a scalar and an object with a
-diagnostic naming the conflicting path.
+diagnostic naming the conflicting path. The process-backed check accepts an
+injected scan source, so its property tests generate environments without
+mutating process state.
 
 CLI argument/help modules remain at `src/cli_args.rs` and `src/cli_help.rs`,
 reached through `../` paths from `src/cli/mod.rs`.
