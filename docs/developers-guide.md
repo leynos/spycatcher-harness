@@ -283,11 +283,11 @@ message rather than silently substituting a default.
 `docs/v0-2-0-migration-guide.md` rather than a copied fixture. Every fence in
 that guide is preceded by `<!-- tested-example: <identifier> -->`;
 `tests/migration_guide/support.rs` loads the Markdown and rejects an unmarked
-fence, a missing or duplicate identifier, or an unterminated block. The tests
-run the shell examples through the explicit-source loader, apply each
-corrective example to the scalar-parent conflict environment, and load both the
-before-and-after `extends` chains. Add a marker and a test when adding a fence,
-and keep the identifiers unique.
+fence (backtick or tilde), a missing or duplicate identifier, or an
+unterminated block. The tests run the shell examples through the
+explicit-source loader, apply each corrective example to the scalar-parent
+conflict environment, and load both the before-and-after `extends` chains. Add
+a marker and a test when adding a fence, and keep the identifiers unique.
 
 `tests/binary_cli_layering_e2e.rs` provides the `isolated_cli` `rstest` fixture
 for process-backed configuration cases. It owns a temporary directory, clears

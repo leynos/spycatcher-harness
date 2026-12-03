@@ -43,7 +43,7 @@ fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
         let trimmed = line.trim();
         let Some(identifier) = marker_identifier(trimmed)? else {
             ensure!(
-                !trimmed.starts_with("```"),
+                !is_fence(trimmed),
                 "unmarked fenced example at line {}",
                 number + 1
             );
@@ -52,7 +52,7 @@ fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
         let (fence_number, fence) = lines
             .next()
             .ok_or_else(|| eyre::eyre!("tested example `{identifier}` has no fence"))?;
-        let language = fence_language(fence.trim()).ok_or_else(|| {
+        let (marker, language) = fence_language(fence.trim()).ok_or_else(|| {
             eyre::eyre!(
                 "tested example `{identifier}` must be followed immediately by a fence at line {}",
                 fence_number + 1
@@ -61,7 +61,7 @@ fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
         let mut body = String::new();
         let mut is_closed = false;
         for (_, body_line) in lines.by_ref() {
-            if body_line.trim() == "```" {
+            if is_closing_fence(body_line, marker) {
                 is_closed = true;
                 break;
             }
@@ -102,14 +102,32 @@ fn marker_identifier(line: &str) -> Result<Option<&str>> {
     Ok(Some(identifier))
 }
 
-/// Returns the language of a fence opener, or `None` when `line` is not one.
-fn fence_language(line: &str) -> Option<String> {
-    let language = line.strip_prefix("```")?.trim();
+/// Reports whether `line` opens or closes a backtick or tilde fence.
+fn is_fence(line: &str) -> bool { line.starts_with("```") || line.starts_with("~~~") }
+
+/// Returns the fence marker and language of an opener, or `None`.
+///
+/// Both CommonMark fence characters are recognized, so an unmarked tilde fence
+/// fails the same way as an unmarked backtick fence.
+fn fence_language(line: &str) -> Option<(char, String)> {
+    let (marker, rest) = if let Some(rest) = line.strip_prefix("```") {
+        ('`', rest)
+    } else {
+        let rest = line.strip_prefix("~~~")?;
+        ('~', rest)
+    };
+    let language = rest.trim();
     if language.is_empty() {
         None
     } else {
-        Some(language.to_owned())
+        Some((marker, language.to_owned()))
     }
+}
+
+/// Reports whether `line` closes the fence opened with `marker`.
+fn is_closing_fence(line: &str, marker: char) -> bool {
+    let trimmed = line.trim();
+    trimmed.len() >= 3 && trimmed.chars().all(|character| character == marker)
 }
 
 /// Parses a marked shell example into the environment it describes.
@@ -176,5 +194,62 @@ fn unquote(value: &str) -> Result<String> {
             "unsupported unquoted shell value: {value}"
         );
         Ok(value.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Negative cases for the tested-example loader.
+    //!
+    //! The guide currently uses backtick fences, but the loader must reject an
+    //! unmarked fence of either CommonMark character and accept a marked tilde
+    //! fence, so a future guide cannot bypass the tested-example contract.
+
+    use eyre::{Result, bail, ensure};
+
+    use super::parse_examples;
+
+    /// Proves an unmarked tilde fence fails like an unmarked backtick fence.
+    #[test]
+    fn unmarked_tilde_fence_is_rejected() -> Result<()> {
+        let Err(error) = parse_examples("~~~sh\nexport APP_PORT=\"8080\"\n~~~\n") else {
+            bail!("an unmarked tilde fence should be rejected");
+        };
+        ensure!(
+            error.to_string().contains("unmarked fenced example"),
+            "the error should report the unmarked fence: {error}"
+        );
+        Ok(())
+    }
+
+    /// Proves an unmarked backtick fence remains rejected.
+    #[test]
+    fn unmarked_backtick_fence_is_rejected() -> Result<()> {
+        let Err(error) = parse_examples("```sh\nexport APP_PORT=\"8080\"\n```\n") else {
+            bail!("an unmarked backtick fence should be rejected");
+        };
+        ensure!(
+            error.to_string().contains("unmarked fenced example"),
+            "the error should report the unmarked fence: {error}"
+        );
+        Ok(())
+    }
+
+    /// Proves a marked tilde fence is parsed with its language and body.
+    #[test]
+    fn marked_tilde_fence_parses() -> Result<()> {
+        let examples = parse_examples(
+            "<!-- tested-example: demo -->\n~~~sh\nexport APP_PORT=\"8080\"\n~~~\n",
+        )?;
+        let demo = examples
+            .get("demo")
+            .ok_or_else(|| eyre::eyre!("missing demo example"))?;
+        ensure!(demo.language == "sh", "the fence language should be sh");
+        ensure!(
+            demo.body == "export APP_PORT=\"8080\"\n",
+            "the body should preserve the statement, got {:?}",
+            demo.body
+        );
+        Ok(())
     }
 }
