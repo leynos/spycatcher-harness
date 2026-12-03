@@ -310,14 +310,14 @@ byte-identical to the immutable upstream commit, and their relative links are
 mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 515 cases with no skips, the difference being thirty-one new
-regression cases (twenty-three functions: thirteen `rstest` functions,
-including four parameterized tables, two `proptest` properties, and eight
-migration-guide tests with five example tests and three loader tests). Doctests
-remain at 28 passed with four ignored. The localized help, version, and
-parse-error snapshots are unchanged. All nine repository gates pass on the
-final tree, including `make lint` with Rustdoc, Clippy, and Whitaker, and
-`make msrv-check` on Rust 1.89.0.
+inventory is 517 cases with no skips, the difference being thirty-three new
+regression cases (twenty-five functions: thirteen `rstest` functions, including
+four parameterized tables, two `proptest` properties, and ten migration-guide
+tests with five example tests and five loader tests). Doctests remain at 28
+passed with four ignored. The localized help, version, and parse-error
+snapshots are unchanged. All nine repository gates pass on the final tree,
+including `make lint` with Rustdoc, Clippy, and Whitaker, and `make msrv-check`
+on Rust 1.89.0.
 
 Lesson: a naive manifest bump would not adopt the release's conflict contract,
 and naively routing the process path through `CsvEnv` changed boolean-like
@@ -521,12 +521,12 @@ error, never a silent default.
   `tests/migration_guide/support.rs`, runs the scalar-parent example and both
   corrective examples through the explicit-source loader, and loads the
   three-file before chain and two-file after chain from fixture directories.
-  Loader unit tests reject an unmarked backtick or tilde fence and parse a
-  marked tilde fence. Non-vacuity: each corrective example is applied to the
-  scalar-parent environment and must remove the key it names, the scalar-parent
-  example must fail with `CliConfigError::Merge`, and both chain shapes must
-  load the same ancestor value, so a copied or drift-prone guide fails the
-  suite.
+  Loader unit tests reject an unmarked backtick, tilde, or blockquoted fence,
+  reject a marked blockquoted fence, and parse a marked tilde fence.
+  Non-vacuity: each corrective example is applied to the scalar-parent
+  environment and must remove the key it names, the scalar-parent example must
+  fail with `CliConfigError::Merge`, and both chain shapes must load the same
+  ancestor value, so a copied or drift-prone guide fails the suite.
 - `INV-NAMESPACE`: existing
   `record_only_values_do_not_leak_to_other_subcommands` parameterized case
   remains present and passes.
@@ -832,7 +832,7 @@ reading process state.
   user's guide, and indexed it in the documentation contents.
 - 2026-12-03: Marked every guide fence with a `tested-example` identifier,
   added the strict loader and loader tests, and corrected the `extends`
-  relative-path example. The migrated inventory is now 515 cases.
+  relative-path example. The migrated inventory is now 517 cases.
 - 2026-12-03: Documented the migration-guide example tooling and the
   isolated-process `isolated_cli` fixture in the developer's guide, clearing
   the final Developer Documentation pre-merge warning.

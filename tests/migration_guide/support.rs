@@ -35,12 +35,27 @@ pub fn load_examples(path: &str) -> Result<BTreeMap<String, MarkedExample>> {
     parse_examples(&text).wrap_err_with(|| format!("parse tested examples from {path}"))
 }
 
+/// One Markdown line with its surrounding whitespace removed.
+#[derive(Clone, Copy)]
+struct MarkdownLine<'a>(&'a str);
+
+impl<'a> MarkdownLine<'a> {
+    /// Trims one source line.
+    fn new(line: &'a str) -> Self { Self(line.trim()) }
+
+    /// Returns the trimmed text.
+    fn as_str(self) -> &'a str { self.0 }
+
+    /// Returns the text after `prefix`, when present.
+    fn strip_prefix(self, prefix: &str) -> Option<&'a str> { self.0.strip_prefix(prefix) }
+}
+
 /// Parses marked fenced examples out of `text`.
 fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
     let mut examples = BTreeMap::new();
     let mut lines = text.lines().enumerate();
     while let Some((number, line)) = lines.next() {
-        let trimmed = line.trim();
+        let trimmed = MarkdownLine::new(line);
         let Some(identifier) = marker_identifier(trimmed)? else {
             ensure!(
                 !is_fence(trimmed),
@@ -52,7 +67,13 @@ fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
         let (fence_number, fence) = lines
             .next()
             .ok_or_else(|| eyre::eyre!("tested example `{identifier}` has no fence"))?;
-        let (marker, language) = fence_language(fence.trim()).ok_or_else(|| {
+        let fence_line = MarkdownLine::new(fence);
+        ensure!(
+            !(is_fence(fence_line) && fence_content(fence_line) != fence_line.as_str()),
+            "tested example `{identifier}` must not use a blockquoted fence at line {}",
+            fence_number + 1
+        );
+        let (marker, language) = fence_language(fence_line).ok_or_else(|| {
             eyre::eyre!(
                 "tested example `{identifier}` must be followed immediately by a fence at line {}",
                 fence_number + 1
@@ -61,7 +82,7 @@ fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
         let mut body = String::new();
         let mut is_closed = false;
         for (_, body_line) in lines.by_ref() {
-            if is_closing_fence(body_line, marker) {
+            if is_closing_fence(MarkdownLine::new(body_line), marker) {
                 is_closed = true;
                 break;
             }
@@ -79,13 +100,13 @@ fn parse_examples(text: &str) -> Result<BTreeMap<String, MarkedExample>> {
 }
 
 /// Returns the identifier from one `tested-example` marker line.
-fn marker_identifier(line: &str) -> Result<Option<&str>> {
+fn marker_identifier(line: MarkdownLine<'_>) -> Result<Option<&str>> {
     let Some(rest) = line.strip_prefix("<!-- tested-example:") else {
         return Ok(None);
     };
     let identifier = rest
         .strip_suffix("-->")
-        .ok_or_else(|| eyre::eyre!("malformed tested-example marker: {line}"))?
+        .ok_or_else(|| eyre::eyre!("malformed tested-example marker: {}", line.as_str()))?
         .trim();
     ensure!(
         !identifier.is_empty(),
@@ -103,17 +124,33 @@ fn marker_identifier(line: &str) -> Result<Option<&str>> {
 }
 
 /// Reports whether `line` opens or closes a backtick or tilde fence.
-fn is_fence(line: &str) -> bool { line.starts_with("```") || line.starts_with("~~~") }
+///
+/// Blockquote markers are stripped first, so `> ~~~sh` is recognized as a
+/// fence and cannot bypass the unmarked-fence check.
+fn is_fence(line: MarkdownLine<'_>) -> bool {
+    let content = fence_content(line);
+    content.starts_with("```") || content.starts_with("~~~")
+}
+
+/// Returns the line content after any blockquote markers.
+fn fence_content(line: MarkdownLine<'_>) -> &str {
+    let mut rest = line.as_str();
+    while let Some(after) = rest.strip_prefix('>') {
+        rest = after.trim_start();
+    }
+    rest
+}
 
 /// Returns the fence marker and language of an opener, or `None`.
 ///
 /// Both CommonMark fence characters are recognized, so an unmarked tilde fence
 /// fails the same way as an unmarked backtick fence.
-fn fence_language(line: &str) -> Option<(char, String)> {
-    let (marker, rest) = if let Some(rest) = line.strip_prefix("```") {
+fn fence_language(line: MarkdownLine<'_>) -> Option<(char, String)> {
+    let text = line.as_str();
+    let (marker, rest) = if let Some(rest) = text.strip_prefix("```") {
         ('`', rest)
     } else {
-        let rest = line.strip_prefix("~~~")?;
+        let rest = text.strip_prefix("~~~")?;
         ('~', rest)
     };
     let language = rest.trim();
@@ -125,9 +162,9 @@ fn fence_language(line: &str) -> Option<(char, String)> {
 }
 
 /// Reports whether `line` closes the fence opened with `marker`.
-fn is_closing_fence(line: &str, marker: char) -> bool {
-    let trimmed = line.trim();
-    trimmed.len() >= 3 && trimmed.chars().all(|character| character == marker)
+fn is_closing_fence(line: MarkdownLine<'_>, marker: char) -> bool {
+    let text = line.as_str();
+    text.len() >= 3 && text.chars().all(|character| character == marker)
 }
 
 /// Parses a marked shell example into the environment it describes.
@@ -249,6 +286,34 @@ mod tests {
             demo.body == "export APP_PORT=\"8080\"\n",
             "the body should preserve the statement, got {:?}",
             demo.body
+        );
+        Ok(())
+    }
+
+    /// Proves an unmarked blockquoted fence is rejected.
+    #[test]
+    fn unmarked_blockquoted_fence_is_rejected() -> Result<()> {
+        let Err(error) = parse_examples("> ~~~sh\n> echo untested\n> ~~~\n") else {
+            bail!("an unmarked blockquoted fence should be rejected");
+        };
+        ensure!(
+            error.to_string().contains("unmarked fenced example"),
+            "the error should report the unmarked fence: {error}"
+        );
+        Ok(())
+    }
+
+    /// Proves a marked blockquoted fence is rejected explicitly.
+    #[test]
+    fn marked_blockquoted_fence_is_rejected() -> Result<()> {
+        let Err(error) =
+            parse_examples("<!-- tested-example: demo -->\n> ~~~sh\n> echo untested\n> ~~~\n")
+        else {
+            bail!("a marked blockquoted fence should be rejected");
+        };
+        ensure!(
+            error.to_string().contains("blockquoted fence"),
+            "the error should name the blockquoted fence: {error}"
         );
         Ok(())
     }
