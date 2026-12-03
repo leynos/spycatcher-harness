@@ -830,3 +830,6 @@ reading process state.
 - 2026-12-03: Marked every guide fence with a `tested-example` identifier,
   added the strict loader and loader tests, and corrected the `extends`
   relative-path example. The migrated inventory is now 512 cases.
+- 2026-12-03: Documented the migration-guide example tooling and the
+  isolated-process `isolated_cli` fixture in the developer's guide, clearing
+  the final Developer Documentation pre-merge warning.

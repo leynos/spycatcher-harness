@@ -279,6 +279,24 @@ Check the option explicitly. For a non-stream response, for example, assert
 guarantees an indexed response, use `expect` with an interaction-specific
 message rather than silently substituting a default.
 
+`tests/migration_guide_examples.rs` tests the published text of
+`docs/v0-2-0-migration-guide.md` rather than a copied fixture. Every fence in
+that guide is preceded by `<!-- tested-example: <identifier> -->`;
+`tests/migration_guide/support.rs` loads the Markdown and rejects an unmarked
+fence, a missing or duplicate identifier, or an unterminated block. The tests
+run the shell examples through the explicit-source loader, apply each
+corrective example to the scalar-parent conflict environment, and load both the
+before-and-after `extends` chains. Add a marker and a test when adding a fence,
+and keep the identifiers unique.
+
+`tests/binary_cli_layering_e2e.rs` provides the `isolated_cli` `rstest` fixture
+for process-backed configuration cases. It owns a temporary directory, clears
+the child environment, pins `HOME` and both XDG roots under that directory, and
+forwards only the coverage profile. Each test adds its scenario variables and
+arguments to the returned `Command`. Use this fixture instead of mutating the
+test process environment; the child-process boundary is the accepted exemption
+that permits `Command::env_clear`.
+
 ## Module layout
 
 The library crate (`src/lib.rs`) contains the following top-level public and
