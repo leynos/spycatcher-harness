@@ -491,14 +491,16 @@ error, never a silent default.
 - `INV-CONFLICT`: an `rstest` case in `tests/cli_layering/error_reporting.rs`
   and a process-backed case in `tests/binary_cli_layering_e2e.rs`, each setting
   `..._UPSTREAM` to a scalar and `..._UPSTREAM__BASE_URL` to a URL. Two
-  `proptest` properties in `src/cli/env_conflicts.rs` generate parent and child
-  path segments in upper and mixed case against an injected `MapEnv`. Evidence:
-  the library load returns `CliConfigError::Merge` naming `upstream`, the child
-  exits 1 with the conflict diagnostic on stderr, every generated scalar-parent
-  case returns `CliConfigError::Merge` naming the parent, and every generated
-  disjoint-sibling case merges. Non-vacuity: the sibling-only cases load
-  successfully under 0.12.0, and the generated properties vary names, depth,
-  and casing rather than replaying fixed examples.
+  `proptest` properties in `src/cli/env_conflicts.rs` generate one-to-three
+  segment parent paths with one-to-two child segments, varying prefix and path
+  casing, against an injected `MapEnv`. Evidence: the library load returns
+  `CliConfigError::Merge` naming `upstream`, the child exits 1 with the
+  conflict diagnostic on stderr, every generated scalar-parent case returns
+  `CliConfigError::Merge` naming the dotted parent path, and every generated
+  disjoint-sibling case merges with both leaf values present in the parsed
+  dictionary. Non-vacuity: the sibling-only cases load successfully under
+  0.12.0, and the generated properties vary names, depth, and casing rather
+  than replaying fixed examples.
 - `REQ-ALIAS`: `rstest` cases in `tests/cli_layering/upstream_env.rs` where
   the file and environment use the accepted `open_router` and `openrouter`
   spellings in either order. Non-vacuity: a separate case sets the environment

@@ -9,7 +9,12 @@
 use ortho_config::{
     CsvEnv,
     SharedScanEnvSource,
-    figment::{Error, Provider},
+    figment::{
+        Error,
+        Profile,
+        Provider,
+        value::{Dict, Map},
+    },
     process_scan_env_source,
     subcommand::Prefix,
 };
@@ -42,25 +47,25 @@ pub(super) fn validate_environment_conflicts(
     prefix: &Prefix,
     subcommand: &'static str,
 ) -> Result<(), CliConfigError> {
-    validate_environment_conflicts_with_source(prefix, subcommand, process_scan_env_source())
+    scan_environment_conflicts(prefix, subcommand, process_scan_env_source()).map(|_| ())
 }
 
 /// Runs the conflict scan against an injected environment source.
 ///
 /// Production callers pass `process_scan_env_source()`; tests pass a `MapEnv`
-/// so generated environments are independent of the process environment.
-fn validate_environment_conflicts_with_source(
+/// so generated environments are independent of the process environment. The
+/// parsed data is returned so tests can prove that accepted values survive.
+fn scan_environment_conflicts(
     prefix: &Prefix,
     subcommand: &'static str,
     source: SharedScanEnvSource,
-) -> Result<(), CliConfigError> {
+) -> Result<Map<Profile, Dict>, CliConfigError> {
     let env_prefix = subcommand_environment_prefix(prefix, subcommand);
     CsvEnv::prefixed(&env_prefix)
         .csv(false)
         .split("__")
         .with_source(source)
         .data()
-        .map(|_| ())
         .map_err(|error| environment_conflict_failure(subcommand, &error))
 }
 
@@ -78,16 +83,17 @@ fn environment_conflict_failure(subcommand: &'static str, error: &Error) -> CliC
 mod tests {
     //! Property coverage for the pre-merge conflict scan.
     //!
-    //! Generated environments vary path depth, sibling names, and ASCII casing.
-    //! The properties prove that a scalar parent with any nested child always
-    //! conflicts, and that disjoint sibling objects always merge.
+    //! Generated environments vary path depth, sibling names, and ASCII casing
+    //! for both the prefix and the path. The properties prove that a scalar
+    //! parent with any nested child always conflicts, and that disjoint sibling
+    //! objects merge with both values retained.
 
     use std::sync::Arc;
 
-    use ortho_config::{MapEnv, SharedScanEnvSource, subcommand::Prefix};
+    use ortho_config::{MapEnv, SharedScanEnvSource, figment::value::Dict, subcommand::Prefix};
     use proptest::prelude::*;
 
-    use super::{CliConfigError, validate_environment_conflicts_with_source};
+    use super::{CliConfigError, scan_environment_conflicts};
 
     /// Prefix the harness binary uses for its subcommand configuration.
     const PREFIX: &str = "SPYCATCHER_HARNESS_";
@@ -97,18 +103,40 @@ mod tests {
         "[a-zA-Z][a-zA-Z0-9]{0,7}".prop_map(String::from)
     }
 
+    /// Generates a parent path of one to three segments.
+    fn parent_path() -> impl Strategy<Value = Vec<String>> {
+        proptest::collection::vec(segment(), 1..=3)
+    }
+
+    /// Generates one or two additional segments below a parent path.
+    fn child_suffix() -> impl Strategy<Value = Vec<String>> {
+        proptest::collection::vec(segment(), 1..=2)
+    }
+
     /// Builds a subcommand environment key for `segments`.
     ///
-    /// `uppercase` selects the conventional spelling; the other branch keeps
-    /// the generated mixed-case spelling to prove prefix matching ignores case.
-    fn environment_key(segments: &[&str], uppercase: bool) -> String {
-        let path = segments.join("__");
-        let key = format!("{PREFIX}CMDS_RECORD_{path}");
-        if uppercase {
-            key.to_ascii_uppercase()
+    /// `prefix_upper` and `path_upper` select the conventional spellings. The
+    /// other branches exercise a lower-case prefix and mixed-case path segments,
+    /// proving that key matching ignores ASCII case in both positions.
+    fn environment_key(segments: &[String], prefix_upper: bool, path_upper: bool) -> String {
+        let canonical_prefix = format!("{PREFIX}CMDS_RECORD_");
+        let prefix = if prefix_upper {
+            canonical_prefix
         } else {
-            key
-        }
+            canonical_prefix.to_ascii_lowercase()
+        };
+        let path = segments
+            .iter()
+            .map(|segment| {
+                if path_upper {
+                    segment.to_ascii_uppercase()
+                } else {
+                    segment.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("__");
+        format!("{prefix}{path}")
     }
 
     /// Wraps generated variables in the shared scan source type.
@@ -120,30 +148,46 @@ mod tests {
         Arc::new(env)
     }
 
+    /// Returns the normalized dictionary the scan parsed from `vars`.
+    fn scan_dict(vars: &[(String, String)]) -> Result<Dict, TestCaseError> {
+        let data = scan_environment_conflicts(&Prefix::new(PREFIX), "record", source(vars))
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        data.into_values()
+            .next()
+            .ok_or_else(|| TestCaseError::fail("the scan returned no profile data"))
+    }
+
+    /// Normalizes a generated path the way the scan normalizes keys.
+    fn normalized_path(path: &[String]) -> Vec<String> {
+        path.iter()
+            .map(|segment| segment.to_ascii_lowercase())
+            .collect()
+    }
+
     proptest! {
         #[test]
         fn scalar_parent_with_nested_child_always_conflicts(
-            parent in segment(),
-            child in segment(),
-            uppercase in any::<bool>(),
+            parents in parent_path(),
+            children in child_suffix(),
+            prefix_upper in any::<bool>(),
+            path_upper in any::<bool>(),
         ) {
-            let parent_key = environment_key(&[parent.as_str()], uppercase);
-            let child_key = environment_key(&[parent.as_str(), child.as_str()], uppercase);
-            let source = source(&[
+            let child_segments: Vec<String> =
+                parents.iter().chain(children.iter()).cloned().collect();
+            let parent_key = environment_key(&parents, prefix_upper, path_upper);
+            let child_key = environment_key(&child_segments, prefix_upper, path_upper);
+            let env_source = source(&[
                 (parent_key, "scalar".to_owned()),
                 (child_key, "leaf".to_owned()),
             ]);
 
-            let result = validate_environment_conflicts_with_source(
-                &Prefix::new(PREFIX),
-                "record",
-                source,
-            );
+            let result = scan_environment_conflicts(&Prefix::new(PREFIX), "record", env_source);
             match result {
                 Err(CliConfigError::Merge { subcommand, message }) => {
                     prop_assert_eq!(subcommand, "record");
+                    let parent = normalized_path(&parents).join(".");
                     prop_assert!(
-                        message.to_ascii_lowercase().contains(&parent.to_ascii_lowercase()),
+                        message.to_ascii_lowercase().contains(&parent),
                         "diagnostic should name the parent path {:?}: {message}",
                         parent
                     );
@@ -156,27 +200,59 @@ mod tests {
         }
 
         #[test]
-        fn disjoint_sibling_objects_always_merge(
-            first in segment(),
-            second in segment(),
-            uppercase in any::<bool>(),
+        fn disjoint_sibling_objects_preserve_both_values(
+            first in parent_path(),
+            second in parent_path(),
+            first_child in segment(),
+            second_child in segment(),
+            prefix_upper in any::<bool>(),
+            path_upper in any::<bool>(),
         ) {
-            prop_assume!(!first.eq_ignore_ascii_case(&second));
-            let first_key = environment_key(&[first.as_str(), "leaf"], uppercase);
-            let second_key = environment_key(&[second.as_str(), "leaf"], uppercase);
-            let source = source(&[
-                (first_key, "one".to_owned()),
-                (second_key, "two".to_owned()),
-            ]);
-
-            let result = validate_environment_conflicts_with_source(
-                &Prefix::new(PREFIX),
-                "record",
-                source,
+            let first_path = normalized_path(&first);
+            let second_path = normalized_path(&second);
+            prop_assume!(
+                !first_path.starts_with(&second_path) && !second_path.starts_with(&first_path)
             );
-            prop_assert!(
-                result.is_ok(),
-                "disjoint sibling objects should merge, got {result:?}"
+
+            let mut first_segments = first.clone();
+            first_segments.push(first_child.clone());
+            let mut second_segments = second.clone();
+            second_segments.push(second_child.clone());
+            let vars = [
+                (
+                    environment_key(&first_segments, prefix_upper, path_upper),
+                    "one".to_owned(),
+                ),
+                (
+                    environment_key(&second_segments, prefix_upper, path_upper),
+                    "two".to_owned(),
+                ),
+            ];
+
+            let dict = scan_dict(&vars)?;
+            let json = serde_json::to_value(&dict)
+                .map_err(|error| TestCaseError::fail(format!("serialize scan data: {error}")))?;
+            let first_pointer = format!(
+                "/{}/{}",
+                first_path.join("/"),
+                first_child.to_ascii_lowercase()
+            );
+            let second_pointer = format!(
+                "/{}/{}",
+                second_path.join("/"),
+                second_child.to_ascii_lowercase()
+            );
+            prop_assert_eq!(
+                json.pointer(&first_pointer).and_then(|value| value.as_str()),
+                Some("one"),
+                "the first sibling value should survive at {}",
+                first_pointer
+            );
+            prop_assert_eq!(
+                json.pointer(&second_pointer).and_then(|value| value.as_str()),
+                Some("two"),
+                "the second sibling value should survive at {}",
+                second_pointer
             );
         }
     }
