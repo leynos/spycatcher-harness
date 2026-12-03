@@ -260,11 +260,11 @@ one small adapter adjustment, so the code budget allows it.
   fail-closed selectors, Windows path shapes, nested `cli(...)` keys, metadata
   literals, roff helpers, and generated documentation as not applicable, with
   the evidence recorded above. The inheritance depth limit is applicable: the
-  loader supports `extends`, so a valid chain and the 64-file failure are
-  covered by `tests/cli_layering/extends_chain.rs`. Rationale: none of the
-  other surfaces exists in this application. Re-check each claim after the
-  dependency bump rather than assuming it. Date/Author: 2026-12-02,
-  implementation agent.
+  loader supports `extends`, so a valid chain, the inclusive 64-file success,
+  and the 65-file failure are covered by `tests/cli_layering/extends_chain.rs`.
+  Rationale: none of the other surfaces exists in this application. Re-check
+  each claim after the dependency bump rather than assuming it. Date/Author:
+  2026-12-02, implementation agent.
 - D4. Decision: add the new environment-merge and alias-precedence tests
   before changing the dependency, so the conflict case fails on 0.11.0 for the
   intended reason and passes on 0.12.0. Rationale: this is the only practical
@@ -339,9 +339,9 @@ The process-backed path is
 `load_subcommand_config -> load_subcommand_config_with_localizer ->
 load_subcommand_config_from_iter_with_localizer -> parse_cli_from_iter ->
 Commands::load_config`,
-which calls `load_and_merge_subcommand_with_sources` with
-`process_scan_env_source()` for the selected subcommand. The injected path is
-`load_subcommand_config_from_iter_with_sources`, which calls
+which validates environment conflicts with a process-backed `CsvEnv` scan and
+then calls `load_and_merge_subcommand` for the selected subcommand. The
+injected path is `load_subcommand_config_from_iter_with_sources`, which calls
 `load_and_merge_subcommand_with_sources_at` with a `SubcommandFileContext` and a
 `SharedScanEnvSource`.
 
