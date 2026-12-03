@@ -1,0 +1,119 @@
+# Migration guide: v0.1.0 to v0.2.0
+
+## Who should read this
+
+Read this guide if you configure Spycatcher Harness through environment
+variables or `extends` chains in configuration files. The v0.2.0 release
+upgrades the configuration loader to OrthoConfig v0.12.0, which rejects two
+conditions that earlier releases tolerated:
+
+- the same subcommand key supplied both as a scalar and as a nested object;
+- an `extends` chain longer than 64 files.
+
+Both conditions now fail configuration loading with a diagnostic, so a
+deployment that relied on the earlier silent resolution must change its
+configuration before upgrading.
+
+## Impact at a glance
+
+| Priority    | Area                    | What to do                                                                       |
+| ----------- | ----------------------- | -------------------------------------------------------------------------------- |
+| Required    | Environment keys        | Remove one of the scalar or nested variables for a conflicting key.              |
+| Required    | Configuration files     | Shorten every `extends` chain to at most 64 files, counting the discovered file. |
+| Recommended | Deployment verification | Start the harness in each environment to confirm the configuration loads.        |
+
+_Table 1: Obligations when moving from v0.1.0 to v0.2.0._
+
+## 1. Remove scalar and nested environment duplicates
+
+The loader now rejects a key that is supplied both as a scalar and as a nested
+object. The diagnostic names the conflicting path, such as `upstream`.
+
+### Before: a scalar parent with nested leaves
+
+```sh
+export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM="not-an-object"
+export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL="https://api.example.com"
+```
+
+### After: nested leaves only
+
+Keep the nested leaves and remove the scalar parent:
+
+```sh
+unset SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM
+export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL="https://api.example.com"
+```
+
+Alternatively, replace the scalar and every nested leaf with one inline object:
+
+```sh
+unset SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL
+export SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM='{base_url="https://api.example.com"}'
+```
+
+To find a conflict, search the deployment environment for the subcommand prefix
+named by the diagnostic and remove either the scalar parent or its nested
+children.
+
+## 2. Shorten `extends` chains to 64 files
+
+A configuration chain may now contain at most 64 files, counting the discovered
+file and every file reached through `extends`. The loader stops before reading
+the file that would exceed the limit.
+
+### Before: a chain that exceeds the limit
+
+```toml
+# .spycatcher_harness.toml
+extends = "team/defaults.toml"
+
+# team/defaults.toml
+extends = "team/shared.toml"
+
+# ... one link per file ...
+```
+
+### After: a chain within the limit
+
+Merge the shared values into the next file in the chain and remove the
+redundant link, so the chain stays within 64 files:
+
+```toml
+# .spycatcher_harness.toml
+extends = "team/defaults.toml"
+
+# team/defaults.toml
+[cmds.replay]
+cassette_name = "from_shared_defaults"
+```
+
+The diagnostic lists the resolved chain in order, ending with the file that
+exceeded the limit. Use that list to identify intermediate files to collapse.
+
+## What does not need to change
+
+CLI flags, subcommand names, localization, cassette formats, and generated
+output are unchanged. Layer precedence remains CLI over environment over
+configuration files over defaults, and `extends` chains of 64 or fewer files
+still merge ancestor values. The OrthoConfig facade's default features are
+unchanged.
+
+## Migration checklist
+
+- [ ] Search each deployment environment for scalar and nested variables that
+      share a subcommand key, and remove one of them.
+- [ ] Count the files in every `extends` chain, including the discovered file,
+      and shorten any chain longer than 64 files.
+- [ ] Start the harness in each environment and confirm configuration loading
+      succeeds.
+- [ ] Update tests or fixtures that relied on the earlier silent resolution.
+
+## Common errors and fixes
+
+- **Error:** ``environment key `upstream` conflicts: found object and string``
+  - **Fix:** Remove the scalar variable named by the path, or replace the
+    nested leaves with one inline object value.
+- **Error:** `extends chain exceeds the maximum depth of 64 files: ...`
+  - **Fix:** Merge intermediate files or remove redundant `extends` links until
+    the chain contains at most 64 files.

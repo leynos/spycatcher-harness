@@ -42,6 +42,8 @@ documentation set.
   covers the migration to OrthoConfig v0.10.0.
 - [OrthoConfig v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md)
   covers the migration to OrthoConfig v0.12.0.
+- [Spycatcher harness v0.2.0 migration guide](v0-2-0-migration-guide.md)
+  covers the 0.1.0-to-0.2.0 configuration changes.
 
 ## Design, decisions, and delivery
 

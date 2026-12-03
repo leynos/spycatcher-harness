@@ -812,3 +812,6 @@ reading process state.
   `src/cli/env_conflicts.rs` in the developer's guide and adding injected-source
   `proptest` properties for scalar-parent conflicts and disjoint siblings. The
   migrated inventory is now 507 cases.
+- 2026-12-03: Added the v0.2.0 migration guide for the 64-file `extends` limit
+  and the scalar/object environment conflict, linked it from the README and the
+  user's guide, and indexed it in the documentation contents.

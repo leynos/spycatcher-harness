@@ -12,6 +12,11 @@ Verify is currently a CLI-only command for cassette and configuration checks.
 > redaction defaults before the 0.1.0 release. See
 > [MIGRATION-0.1.0.md](../MIGRATION-0.1.0.md) before updating cassette
 > assertions or proxy-path tests.
+>
+> **Upcoming 0.2.0 changes:** the configuration loader now rejects a key
+> supplied both as a scalar and as a nested object, and `extends` chains longer
+> than 64 files. See the
+> [v0.2.0 migration guide](v0-2-0-migration-guide.md) before upgrading.
 
 ## Library API
 

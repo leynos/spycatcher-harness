@@ -74,3 +74,7 @@ contract.
 
 Record-mode proxying introduced pre-1.0 cassette and header-contract changes.
 See [MIGRATION-0.1.0.md](MIGRATION-0.1.0.md) before updating tests or fixtures.
+
+The 0.2.0 release enforces OrthoConfig v0.12.0 configuration rules. See
+[docs/v0-2-0-migration-guide.md](docs/v0-2-0-migration-guide.md) before
+upgrading deployments that use environment overrides or `extends` chains.
