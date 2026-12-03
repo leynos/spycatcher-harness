@@ -149,10 +149,6 @@ fn process_backed_cli_preserves_configuration_precedence(
     Ok(())
 }
 
-/// Proves the process-backed loader reports a nested environment conflict.
-///
-/// Figment matches environment prefixes case-insensitively, so the lower-case
-/// spelling must be validated too.
 /// One scalar-parent conflict scenario.
 struct ConflictCase {
     /// Environment key for the scalar parent.
@@ -165,6 +161,10 @@ struct ConflictCase {
     expected_kind: &'static str,
 }
 
+/// Proves the process-backed loader reports a nested environment conflict.
+///
+/// Figment matches environment prefixes case-insensitively, so the lower-case
+/// spelling must be validated too.
 #[rstest]
 #[case(ConflictCase {
     parent_env: RECORD_UPSTREAM_ENV,

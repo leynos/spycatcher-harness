@@ -310,8 +310,8 @@ byte-identical to the immutable upstream commit, and their relative links are
 mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 504 cases with no skips, the difference being twenty new
-regression cases (thirteen `rstest` functions, including three parameterized
+inventory is 505 cases with no skips, the difference being twenty-one new
+regression cases (thirteen `rstest` functions, including four parameterized
 tables). Doctests remain at 28 passed with four ignored. The localized help,
 version, and parse-error snapshots are unchanged. All nine repository gates
 pass on the final tree, including `make lint` with Rustdoc, Clippy, and
@@ -495,12 +495,12 @@ error, never a silent default.
   spellings in either order. Non-vacuity: a separate case sets the environment
   spelling to an unsupported value and requires load failure, proving the
   higher layer's value is the one deserialized.
-- `REQ-EXTENDS`: a fixture directory writes a valid parent chain and a chain
-  beyond 64 files. The first loads the parent's cassette name; the second fails
-  with the documented depth diagnostic. Artefact:
-  `tests/cli_layering/extends_chain.rs`. Non-vacuity: the valid chain proves
-  inheritance still works, and the over-limit chain proves the bound fails
-  rather than being silently ignored.
+- `REQ-EXTENDS`: a fixture directory writes a valid parent chain and a
+  parameterized chain of exactly 64 files (loads) and 65 files (fails with the
+  documented depth diagnostic). Artefact:
+  `tests/cli_layering/extends_chain.rs`. Non-vacuity: the 64-file case proves
+  the inclusive bound still loads, and the 65-file case proves the limit is
+  enforced rather than silently ignored.
 - `INV-NAMESPACE`: existing
   `record_only_values_do_not_leak_to_other_subcommands` parameterized case
   remains present and passes.
@@ -794,3 +794,6 @@ reading process state.
   conflict validator, extracting the child-process fixture, consolidating the
   string cassette-name table, correcting the design-document merge description,
   and adding numeric-parent and nested inline-object collision regressions.
+- 2026-12-03: Moved the conflict-case documentation onto its test and pinned
+  the inclusive 64-file inheritance boundary with 64-file success and 65-file
+  failure cases.

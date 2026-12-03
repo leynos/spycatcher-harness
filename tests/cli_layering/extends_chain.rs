@@ -29,6 +29,32 @@ fn write_fixture(directory: &Dir, name: &str, contents: &str) -> Result<()> {
         .wrap_err("write fixture file")
 }
 
+/// Writes a chain of exactly `files` configuration files.
+///
+/// The discovered file starts the chain, each `chain-N.toml` extends the next,
+/// and the final file has no `extends` key.
+fn write_chain(directory: &Dir, files: usize) -> Result<()> {
+    ensure!(files >= 1, "a chain must contain at least one file");
+    if files == 1 {
+        return write_fixture(directory, ".spycatcher_harness.toml", "");
+    }
+
+    write_fixture(
+        directory,
+        ".spycatcher_harness.toml",
+        "extends = \"chain-0.toml\"\n",
+    )?;
+    for index in 0..files - 1 {
+        let contents = if index + 1 == files - 1 {
+            String::new()
+        } else {
+            format!("extends = \"chain-{}.toml\"\n", index + 1)
+        };
+        write_fixture(directory, &format!("chain-{index}.toml"), &contents)?;
+    }
+    Ok(())
+}
+
 /// Proves a valid `extends` chain supplies ancestor values.
 #[rstest]
 fn valid_extends_chain_merges_ancestor_values() -> Result<()> {
@@ -59,33 +85,31 @@ fn valid_extends_chain_merges_ancestor_values() -> Result<()> {
     Ok(())
 }
 
-/// Proves a chain deeper than the 64-file limit fails visibly.
+/// Proves the 64-file inheritance limit is inclusive.
 #[rstest]
-fn extends_chain_beyond_the_limit_fails() -> Result<()> {
+#[case(64, true)]
+#[case(65, false)]
+fn extends_chain_respects_the_depth_limit(
+    #[case] files: usize,
+    #[case] should_load: bool,
+) -> Result<()> {
     let temp_dir = tempfile::tempdir().wrap_err("create fixture directory")?;
     let directory = open_fixture_dir(temp_dir.path())?;
-    write_fixture(
-        &directory,
-        ".spycatcher_harness.toml",
-        "extends = \"chain-0.toml\"\n",
-    )?;
-    for index in 0..64 {
-        write_fixture(
-            &directory,
-            &format!("chain-{index}.toml"),
-            &format!("extends = \"chain-{}.toml\"\n", index + 1),
-        )?;
-    }
-    write_fixture(&directory, "chain-64.toml", "")?;
+    write_chain(&directory, files)?;
 
-    let Err(error) = load_from_base(&["spycatcher-harness", "replay"], temp_dir.path(), &[]) else {
-        eyre::bail!("a chain deeper than the limit should fail");
-    };
-    ensure!(
-        error
-            .to_string()
-            .contains("extends chain exceeds the maximum depth"),
-        "error should report the depth limit: {error}"
-    );
+    let result = load_from_base(&["spycatcher-harness", "replay"], temp_dir.path(), &[]);
+    if should_load {
+        result.wrap_err("a chain at the limit should load")?;
+    } else {
+        let Err(error) = result else {
+            eyre::bail!("a chain beyond the limit should fail");
+        };
+        ensure!(
+            error
+                .to_string()
+                .contains("extends chain exceeds the maximum depth"),
+            "error should report the depth limit: {error}"
+        );
+    }
     Ok(())
 }
