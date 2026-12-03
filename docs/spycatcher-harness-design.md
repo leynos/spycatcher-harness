@@ -656,11 +656,13 @@ sources explicitly. This uses the same `cmds.record`, `cmds.replay`, and
 precedence. Explicit values remain present even when they equal the
 application's default.
 
-Both loaders scan the prefixed environment with `CsvEnv`. Environment keys
-split on `__` into nested paths, sibling keys under a shared parent merge
-recursively, and a parent supplied both as a scalar and as an object is
-rejected with a diagnostic naming the conflicting path. Configuration conflicts
-therefore fail startup instead of depending on environment enumeration order.
+The explicit-source loader scans the prefixed environment with `CsvEnv`. The
+process-backed loader keeps Figment's value parsing and applies the same
+conflict rule through a pre-merge scan. Environment keys split on `__` into
+nested paths, sibling keys under a shared parent merge recursively, and a
+parent supplied both as a scalar and as an object is rejected with a diagnostic
+naming the conflicting path. Configuration conflicts therefore fail startup
+instead of depending on environment enumeration order.
 
 File format support notes:
 
@@ -1218,8 +1220,11 @@ annotation documenting this rationale.
 ### Layered subcommand loading scope (task 1.1.2)
 
 Task 1.1.2 implements layered loading with OrthoConfig's subcommand merge
-helpers (`load_and_merge_subcommand`) in the dedicated CLI adapter module
-(`src/cli/mod.rs`). The implementation currently scopes file loading to the
+helpers in the dedicated CLI adapter module (`src/cli/mod.rs`). The v0.12.0
+migration replaced the plain `load_and_merge_subcommand` call with
+`load_and_merge_subcommand_with_sources` and `process_scan_env_source()`, so
+the process-backed loader shares `CsvEnv`'s merge and conflict rules with the
+explicit-source loader. The implementation currently scopes file loading to the
 `cmds.<subcommand>` namespace plus subcommand-specific environment variables:
 
 - `SPYCATCHER_HARNESS_CMDS_RECORD_*`

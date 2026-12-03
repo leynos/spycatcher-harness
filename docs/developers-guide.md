@@ -347,9 +347,11 @@ can back both capabilities: file discovery performs named lookups, while the
 subcommand merge scans only values under `SPYCATCHER_HARNESS_`. The independent
 capabilities keep file-path selection separate from configuration merging.
 Layer precedence and the `cmds.record`, `cmds.replay`, and `cmds.verify`
-namespaces match the process-backed path. Both loaders use `CsvEnv` for the
-environment layer, so sibling nested keys merge and a key supplied as both a
-scalar and an object fails with a diagnostic naming the conflicting path.
+namespaces match the process-backed path. The explicit-source loader uses
+`CsvEnv` for the environment layer; the process-backed loader keeps Figment's
+value parsing and runs the same conflict check before merging. Both paths
+therefore reject a key supplied as both a scalar and an object with a
+diagnostic naming the conflicting path.
 
 CLI argument/help modules remain at `src/cli_args.rs` and `src/cli_help.rs`,
 reached through `../` paths from `src/cli/mod.rs`.
@@ -419,11 +421,12 @@ Test-module paths follow the source file that declares them:
 - `src/replay_tests/mod.rs` retains replay tests and its `concurrent_stream`
   child.
 - `tests/cli_layering_unit.rs` retains the property and parameterized layering
-  coverage. Its nested `tests/cli_layering/support.rs` provides a temporary
-  configuration directory, a closed `MapEnv`, fixture constants, and locale
-  strategies, with only parent-used items exposed through `pub(super)`. The BDD
-  suite uses the same source-injected helper. It is not a separate Cargo
-  integration-test crate.
+  coverage, including the nested `tests/cli_layering/upstream_env.rs` sibling
+  and deep-merge cases. Its nested `tests/cli_layering/support.rs` provides a
+  temporary configuration directory, a closed `MapEnv`, fixture constants, and
+  locale strategies, with only parent-used items exposed through `pub(super)`.
+  The BDD suite uses the same source-injected helper. It is not a separate
+  Cargo integration-test crate.
 - `tests/chat_completions_replay/harness_config.rs` is a private test-support
   module. Its `pub(super)` record/replay configuration builders are re-exported
   by `steps.rs` for chat replay and `stream_steps.rs`. The private

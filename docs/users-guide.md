@@ -470,6 +470,11 @@ fallback_locale = "en-US"
 cassette_name = "verify_smoke"
 ```
 
+A discovered configuration file may name another file with the `extends` key;
+the named file's values are merged beneath the extending file's values. A
+single chain may name at most 64 files, and a deeper chain fails startup with an
+`extends chain exceeds the maximum depth` diagnostic.
+
 ### Environment variable shape
 
 Environment variables use the prefix `SPYCATCHER_HARNESS_CMDS_<SUBCOMMAND>_...`.

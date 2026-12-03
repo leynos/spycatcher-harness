@@ -5,7 +5,7 @@ This ExecPlan is a living document. The sections `Constraints`, `Tolerances`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: COMPLETE
+Status: COMPLETE (implementation and validation; delivery pending)
 
 Branch: `issue-301-migrate-from-ortho-config-v0-11-0-to-v0-12-0`
 
@@ -160,10 +160,10 @@ one small adapter adjustment, so the code budget allows it.
   0.11.0 deep-merges siblings.
 - [x] (2026-12-02 13:20Z) `EP-M2` green stage: targeted `cargo update` moved
   only `ortho_config`, `ortho_config_macros`, and `ortho_l10n` to 0.12.0. The
-  process-backed loader now uses `load_and_merge_subcommand_with_sources` with
-  `process_scan_env_source()`, so it shares `CsvEnv`'s merge and conflict rules
-  with the explicit-source loader. Focused result: 37/37 (32 unit cases plus 5
-  binary layering cases), no skips.
+  process-backed loader keeps `load_and_merge_subcommand` (Figment value
+  parsing) and adds a pre-merge scan for scalar/object conflicts; the
+  explicit-source loader keeps `CsvEnv`. Focused result: 37/37 (32 unit cases
+  plus 5 binary layering cases), no skips.
 - [x] (2026-12-02 15:27Z) `EP-M3` live documentation updated and all nine
   repository gates passed sequentially on the locked graph. `make test`
   reported 494/494 nextest cases with no skips and 28 doctests passed with four
@@ -173,31 +173,42 @@ one small adapter adjustment, so the code budget allows it.
 - [x] (2026-12-02 17:23Z) Published draft PR #304 with the Lody session
   reference and the full validation evidence. The final local CodeRabbit review
   reports zero findings.
-- [ ] Hosted CI is blocked by the GitHub Actions major outage that began at
-  16:26Z. After recovery, run the hosted checks and assessments, mark the PR
-  ready, complete the formal review, and squash-merge at equilibrium.
+- [x] (2026-12-02 18:33Z) Hosted CI recovered. Runs 46935167852
+  (`workflow_dispatch`) and 46937223404 (`pull_request`) both succeeded on
+  `c06abea`; the hosted CodeScene and Gecko checks passed. CodeRabbit
+  assessments were requested through the authorized comment route.
+- [x] (2026-12-02 19:55Z) CodeRabbit's issue and plan assessments found an
+  uppercase-boolean string regression and an inheritance applicability gap. The
+  process loader now keeps Figment value parsing and adds a pre-merge conflict
+  scan; tests cover `TRUE`/`True`/`FALSE`/`False` cassette names and valid and
+  over-limit `extends` chains. The status line was qualified as
+  implementation-complete with delivery pending.
+- [ ] Re-run the full gates on the final tree, re-push, renew the assessments,
+  mark the PR ready, reconcile the formal review, and squash-merge.
 
 ## Surprises & discoveries
 
 - Observation: the application does not derive `OrthoConfig`. Every loader
-  call is a raw `DeserializeOwned` helper
-  (`load_and_merge_subcommand_with_sources`,
+  call is a raw `DeserializeOwned` helper (`load_and_merge_subcommand`,
   `load_and_merge_subcommand_with_sources_at`). Evidence:
   `rg -n 'OrthoConfig|load_and_merge' src tests`. Impact: the v0.12.0
   `RequiredConfigSchema` bound and `MissingRequiredValues` change do not apply
   to this consumer; the raw helpers deliberately retain their extraction
   behaviour.
 - Observation: the application has no `ConfigDiscoveryBuilder` call site, no
-  `add_required_path`, no documentation metadata literal, no `cargo-orthohelp`
-  invocation, and no `extends` chain in its fixtures. Evidence:
+  `add_required_path`, no documentation metadata literal, and no
+  `cargo-orthohelp` invocation. Its config fixtures do not use a valid
+  `extends` chain, but the loader supports inheritance and
+  `tests/binary_startup_isolation.rs` exercises a missing parent. Evidence:
 
   ```sh
   rg -n 'ConfigDiscovery|DocMetadata|ProfilesDeclaration' src tests
   rg -n 'cargo-orthohelp|extends' src tests
   ```
 
-  Impact: the fail-closed selector, metadata/roff, and depth-limit sections of
-  the migration guide are audited as not applicable rather than migrated.
+  Impact: the fail-closed selector and metadata/roff sections are not
+  applicable; the inheritance depth limit is covered by the new
+  `tests/cli_layering/extends_chain.rs` suite.
 - Observation: `Localizer`, `LocalizationArgs`, and `FluentValue` now live in
   `ortho_l10n` and are re-exported by `ortho_config`; `LocalizeCmd::with_base`
   is now a trait method returning `WithBase<Command>`. Evidence: v0.12.0 source
@@ -211,14 +222,12 @@ one small adapter adjustment, so the code budget allows it.
   diagnostic. Evidence: the five sibling, map, and alias cases passed on
   0.11.0, while the conflict case failed. Impact: the conflict test is the true
   red case; the sibling tests are regression guards.
-- Observation: the raw process-backed helper `load_and_merge_subcommand` built
-  its environment layer with figment's `Env`, not `CsvEnv`, so the v0.12.0
-  conflict rule initially applied only to the explicit-source loader. Evidence:
-  the process-backed conflict test exited 0 before the adapter change and
-  passed after switching to
-  `load_and_merge_subcommand_with_sources(..., process_scan_env_source())`.
-  Impact: the adapter now uses `CsvEnv` for both paths; a probe showed number
-  and boolean value parsing matches the previous process provider.
+- Observation: the raw process-backed helper uses figment's `Env`, while the
+  explicit-source loader uses `CsvEnv`. Evidence: the process-backed conflict
+  test initially exited 0, and an uppercase-boolean probe showed the two
+  providers parse `TRUE` and `False` differently. Impact: the process loader
+  keeps Figment for value compatibility and adds a pre-merge conflict scan; the
+  explicit-source loader keeps `CsvEnv`.
 - Observation: the migration guide's renamed-root Serde alias rule concerns
   `#[serde(rename)]` plus `#[serde(alias)]` on a field name. This application's
   only alias is an enum-variant value alias, so cross-layer acceptance is
@@ -248,11 +257,14 @@ one small adapter adjustment, so the code budget allows it.
   this consumer repository, and the index gives readers one mapping without
   altering the copies. Date/Author: 2026-12-02, implementation agent.
 - D3. Decision: treat the v0.12.0 guide sections for `RequiredConfigSchema`,
-  fail-closed selectors, Windows path shapes, `extends` depth, nested
-  `cli(...)` keys, metadata literals, roff helpers, and generated documentation
-  as not applicable, with the evidence recorded above. Rationale: none of those
-  surfaces exists in this application. Re-check each claim after the dependency
-  bump rather than assuming it. Date/Author: 2026-12-02, implementation agent.
+  fail-closed selectors, Windows path shapes, nested `cli(...)` keys, metadata
+  literals, roff helpers, and generated documentation as not applicable, with
+  the evidence recorded above. The inheritance depth limit is applicable: the
+  loader supports `extends`, so a valid chain and the 64-file failure are
+  covered by `tests/cli_layering/extends_chain.rs`. Rationale: none of the
+  other surfaces exists in this application. Re-check each claim after the
+  dependency bump rather than assuming it. Date/Author: 2026-12-02,
+  implementation agent.
 - D4. Decision: add the new environment-merge and alias-precedence tests
   before changing the dependency, so the conflict case fails on 0.11.0 for the
   intended reason and passes on 0.12.0. Rationale: this is the only practical
@@ -264,45 +276,50 @@ one small adapter adjustment, so the code budget allows it.
   guide states that leaving the option unset preserves each bundle's setting,
   and the application's message identifiers and rendering path are otherwise
   unchanged. Date/Author: 2026-12-02, implementation agent.
-- D6. Decision: switch the process-backed loader to
-  `load_and_merge_subcommand_with_sources` with `process_scan_env_source()`, so
-  both loaders scan the prefixed environment with `CsvEnv`. Rationale:
-  v0.12.0's sibling merge and scalar/object conflict contract lives in
-  `CsvEnv`; the raw convenience helper uses figment's `Env` and would leave the
-  normal CLI silently resolving conflicts. File discovery, precedence, key
-  splitting, and number/boolean scalar parsing are unchanged by the switch.
-  Date/Author: 2026-12-02, implementation agent.
-- D7. Decision: retain the subcommand environment provider's CSV parsing
+- D6. Decision: keep `load_and_merge_subcommand` (Figment value parsing) on
+  the process-backed path and add a pre-merge scan that rejects scalar/object
+  environment conflicts; the explicit-source loader keeps `CsvEnv`. Rationale:
+  switching the process path to `CsvEnv` parses `TRUE` and `False` as booleans,
+  breaking string-valued configuration that Figment preserved as text. The
+  pre-merge scan adopts v0.12.0's conflict contract without changing how
+  ordinary values are parsed. Date/Author: 2026-12-02, implementation agent.
+- D7. Decision: retain the explicit-source subcommand provider's CSV parsing
   opt-out (`.csv(false)`) and add regression tests for comma-containing
   cassette names at both boundaries. Rationale: commas are valid cassette-name
-  data, the provider already disables CSV splitting, and the tests make that
-  contract explicit. Date/Author: 2026-12-02, implementation agent.
+  data, the provider disables CSV splitting, and the tests make that contract
+  explicit. Date/Author: 2026-12-02, implementation agent.
+- D8. Decision: treat the task message's explicit merge-at-equilibrium
+  instruction as the controlling delivery authority; the original issue's
+  "leave merge and release to the maintainer" line predates that instruction.
+  The plan status is qualified as implementation-complete with delivery
+  pending, and the delivery checklist stays open until the merge completes.
+  Date/Author: 2026-12-02, implementation agent.
 
 ## Outcomes & retrospective
 
 The harness now builds, tests, and runs on OrthoConfig 0.12.0 with the same
 configuration, CLI, localization, and generated-output contracts. The targeted
 lockfile update changed only the three OrthoConfig packages; 144 other
-dependencies remained unchanged. Both the normal CLI and the explicit-source
-loader scan the prefixed environment with `CsvEnv`, so sibling nested keys
-merge and a scalar/object conflict exits 1 with a diagnostic naming the
-conflicting path. The imported v0.12.0 guides are byte-identical to the
-immutable upstream commit, and their relative links are mapped to that commit.
+dependencies remained unchanged. The process-backed CLI keeps Figment's value
+parsing and rejects scalar/object environment conflicts through a pre-merge
+scan, while the explicit-source loader keeps `CsvEnv`. Both paths exit 1 with a
+diagnostic naming the conflicting path. The imported v0.12.0 guides are
+byte-identical to the immutable upstream commit, and their relative links are
+mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 494 cases with no skips, the difference being ten new regression
-cases (nine `rstest` functions, one of them a two-row table, plus the
-process-backed conflict and comma cases). Doctests remain at 28 passed with
-four ignored. The localized help, version, and parse-error snapshots are
-unchanged. All nine repository gates pass on the final tree, including
-`make lint` with Rustdoc, Clippy, and Whitaker, and `make msrv-check` on Rust
-1.89.0.
+inventory is 500 cases with no skips, the difference being sixteen new
+regression cases (twelve `rstest` functions, including two parameterized
+tables). Doctests remain at 28 passed with four ignored. The localized help,
+version, and parse-error snapshots are unchanged. All nine repository gates
+pass on the final tree, including `make lint` with Rustdoc, Clippy, and
+Whitaker, and `make msrv-check` on Rust 1.89.0.
 
-Lesson: the manifest bump alone would not have adopted the release's `CsvEnv`
-contract, because the raw subcommand helper still built its environment layer
-with figment's `Env`. Verifying which provider each application entry point
-actually used was the decisive migration step; the red conflict case and the
-process-backed probe exposed it.
+Lesson: a naive manifest bump would not adopt the release's conflict contract,
+and naively routing the process path through `CsvEnv` changed boolean-like
+string parsing. Keeping Figment on the process path and adding a targeted
+conflict scan preserved both contracts; verifying each provider's value
+semantics was the decisive step.
 
 ## Context and orientation
 
@@ -382,6 +399,8 @@ Derived requirements and gaps:
   layer's value is the one deserialized. The guide's renamed-root field case is
   not applicable because this application has no `#[serde(rename)]` plus
   `#[serde(alias)]` field.
+- `REQ-EXTENDS`: a valid `extends` chain merges ancestor values, and a chain
+  over 64 files fails with the documented depth diagnostic.
 - `REQ-NAMESPACE`: no cross-subcommand leakage.
 - `REQ-LOCALIZATION`: unchanged catalogue identifiers, interpolation,
   streams, and exit statuses.
@@ -398,6 +417,7 @@ REQ-PRECEDENCE -> EP-M2 -> tests/cli_layering/cassette_precedence.rs
 REQ-NESTED-ENV -> EP-M2 -> tests/cli_layering/upstream_env.rs
 REQ-CONFLICT -> EP-M2 -> tests/cli_layering/error_reporting.rs, tests/binary_cli_layering_e2e.rs
 REQ-ALIAS -> EP-M2 -> tests/cli_layering/upstream_env.rs
+REQ-EXTENDS -> EP-M2 -> tests/cli_layering/extends_chain.rs
 REQ-NAMESPACE -> EP-M2 -> tests/cli_layering/cassette_precedence.rs
 REQ-LOCALIZATION -> EP-M2/EP-M3 -> tests/cli_localization_unit.rs, tests/binary_localization_e2e.rs
 REQ-DOCS-PROVENANCE -> EP-M1 -> SHA-256 checks and this plan's link map
@@ -473,6 +493,12 @@ error, never a silent default.
   spellings in either order. Non-vacuity: a separate case sets the environment
   spelling to an unsupported value and requires load failure, proving the
   higher layer's value is the one deserialized.
+- `REQ-EXTENDS`: a fixture directory writes a valid parent chain and a chain
+  beyond 64 files. The first loads the parent's cassette name; the second fails
+  with the documented depth diagnostic. Artefact:
+  `tests/cli_layering/extends_chain.rs`. Non-vacuity: the valid chain proves
+  inheritance still works, and the over-limit chain proves the bound fails
+  rather than being silently ignored.
 - `INV-NAMESPACE`: existing
   `record_only_values_do_not_leak_to_other_subcommands` parameterized case
   remains present and passes.
@@ -520,12 +546,12 @@ conflict case, add a process-backed conflict case to
 `tests/cli_layering_unit.rs`. Run the new tests on 0.11.0: the conflict case
 fails because 0.11.0 lacks the v0.12.0 diagnostic; the sibling and alias cases
 already pass, confirming that 0.11.0 deep-merges siblings. Then change
-`ortho_config` to `"0.12.0"`, run a targeted lockfile update, and switch
-`src/cli/mod.rs` to `load_and_merge_subcommand_with_sources` with
-`process_scan_env_source()` so the process path uses `CsvEnv`, matching the
-explicit-source loader. Re-run the focused suite. If the localized Clap adapter
-also fails to compile, adjust only `src/cli/localize_cmd.rs` or
-`src/cli/localizer.rs` within the public contract.
+`ortho_config` to `"0.12.0"`, run a targeted lockfile update, and keep
+`load_and_merge_subcommand` on the process path while adding a pre-merge
+environment conflict scan; the explicit-source loader keeps `CsvEnv`. Re-run
+the focused suite. If the localized Clap adapter also fails to compile, adjust
+only `src/cli/localize_cmd.rs` or `src/cli/localizer.rs` within the public
+contract.
 
 ### `EP-M3` Documentation and delivery closure
 
@@ -719,12 +745,13 @@ with default features preserved. The facade transitively supplies
 continues to import `Localizer`, `NoOpLocalizer`, `FluentLocalizer`,
 `LocalizationArgs`, `LanguageIdentifier`, `LocalizeCmd`,
 `parse_localized_command`, `Prefix`, `MapEnv`, `SharedEnvSource`,
-`SharedScanEnvSource`, `SubcommandFileContext`,
-`load_and_merge_subcommand_with_sources`,
+`SharedScanEnvSource`, `SubcommandFileContext`, `load_and_merge_subcommand`,
 `load_and_merge_subcommand_with_sources_at`, and `process_scan_env_source` from
-`ortho_config`. The process-backed and explicit-source loaders both use
-`CsvEnv` for the environment layer; file discovery remains process-backed for
-the normal CLI and fixture-controlled for the explicit-source loader.
+`ortho_config`. The explicit-source loader uses `CsvEnv` for the environment
+layer; the process-backed loader keeps Figment's value parsing and applies the
+same conflict rule through a pre-merge scan. File discovery remains
+process-backed for the normal CLI and fixture-controlled for the
+explicit-source loader.
 
 The reuse policy is unchanged: `src/cli/mod.rs` owns the process-backed loader,
 `src/cli/source_loader.rs` owns explicit-source injection,
@@ -753,3 +780,11 @@ reading process state.
   process loader in the entry-point map, recording the `.csv(false)` guarantee,
   and adding unit and process-boundary regression tests for comma-containing
   cassette names.
+- 2026-12-02: Addressed CodeRabbit's pre-merge observations by updating the
+  design-document helper name, listing the new test module in the developer
+  guide, reconciling the plan status with the open delivery item, and
+  strengthening the process comma test to assert the recorded cassette path.
+- 2026-12-02: Addressed the CodeRabbit issue and plan assessments by restoring
+  Figment value parsing on the process path with a pre-merge conflict scan,
+  adding uppercase-boolean string regressions, correcting the inheritance
+  applicability, and adding valid and over-limit `extends`-chain tests.

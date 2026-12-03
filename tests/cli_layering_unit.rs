@@ -12,6 +12,7 @@
 //! - [`error_reporting`] — visible failures for invalid values, malformed discovered files, and
 //!   unreadable discovered files.
 //! - [`namespaces`] — nested `[cmds.<subcommand>]` tables for record and verify.
+//! - [`extends_chain`] — valid configuration inheritance and the 64-file depth limit.
 //! - [`upstream_env`] — sibling nested environment keys, deep map merging, and accepted Serde
 //!   spellings for `cmds.record.upstream`.
 //!
@@ -26,6 +27,8 @@ mod cases;
 mod cassette_precedence;
 #[path = "cli_layering/error_reporting.rs"]
 mod error_reporting;
+#[path = "cli_layering/extends_chain.rs"]
+mod extends_chain;
 #[path = "cli_layering/localization.rs"]
 mod localization;
 #[path = "cli_layering/namespaces.rs"]

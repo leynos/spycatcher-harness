@@ -173,4 +173,56 @@ fn process_backed_loader_keeps_comma_in_cassette_name() {
         "a comma-containing cassette name should start successfully: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let root = Utf8Path::from_path(directory.path())
+        .expect("temporary configuration path should be UTF-8");
+    let temp_dir = Dir::open_ambient_dir(root, ambient_authority())
+        .expect("temporary configuration directory should open");
+    assert!(
+        temp_dir.is_file("fixtures/llm/session,a"),
+        "the recorded cassette should use the comma-containing name"
+    );
+}
+
+/// Proves the process loader preserves boolean-like string values.
+///
+/// Figment parses only lowercase `true` and `false` as booleans; other
+/// spellings remain strings, so they must stay valid cassette names.
+#[rstest]
+#[case("TRUE")]
+#[case("True")]
+#[case("FALSE")]
+#[case("False")]
+fn process_backed_loader_preserves_boolean_like_strings(#[case] cassette_name: &str) {
+    let directory = tempfile::tempdir().expect("configuration directory should be created");
+    let config_root = directory
+        .path()
+        .to_str()
+        .expect("temporary configuration path should be UTF-8");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_spycatcher-harness"));
+    command
+        .env_clear()
+        .current_dir(directory.path())
+        .env("HOME", directory.path())
+        .env("XDG_CONFIG_HOME", config_root)
+        .env("XDG_CONFIG_DIRS", config_root)
+        .env(RECORD_UPSTREAM_BASE_URL_ENV, "https://example.invalid/api")
+        .env(RECORD_CASSETTE_NAME_ENV, cassette_name)
+        .arg("record");
+    coverage_profile::preserve_coverage_profile(&mut command);
+    let output = command.output().expect("CLI process should execute");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "a boolean-like cassette name should start successfully: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let root = Utf8Path::from_path(directory.path())
+        .expect("temporary configuration path should be UTF-8");
+    let temp_dir = Dir::open_ambient_dir(root, ambient_authority())
+        .expect("temporary configuration directory should open");
+    assert!(
+        temp_dir.is_file(format!("fixtures/llm/{cassette_name}")),
+        "the recorded cassette should use the boolean-like name"
+    );
 }
