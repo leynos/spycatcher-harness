@@ -24,7 +24,7 @@ pub struct MarkedExample {
 /// Loads every tested example under `path`, keyed by identifier.
 ///
 /// `path` is relative to the crate manifest directory. For example,
-/// `load_examples("docs/v0-2-0-migration-guide.md")` returns the guide's five
+/// `load_examples("docs/v0-2-0-migration-guide.md")` returns the guide's eight
 /// examples or an error naming the offending line.
 pub fn load_examples(path: &str) -> Result<BTreeMap<String, MarkedExample>> {
     let root = Dir::open_ambient_dir(env!("CARGO_MANIFEST_DIR"), ambient_authority())
