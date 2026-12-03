@@ -214,24 +214,31 @@ pub fn apply_shell_environment(
 }
 
 /// Removes the quoting from one shell value.
+///
+/// A value that opens with a quote must close with the same character; the
+/// bare-value fallback rejects any remaining quote so an unterminated shell
+/// quote cannot pass the documentation checks.
 fn unquote(value: &str) -> Result<String> {
-    if let Some(inner) = value
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-    {
-        Ok(inner.to_owned())
-    } else if let Some(inner) = value
-        .strip_prefix('\'')
-        .and_then(|rest| rest.strip_suffix('\''))
-    {
-        Ok(inner.to_owned())
-    } else {
-        ensure!(
-            !value.is_empty() && !value.chars().any(char::is_whitespace),
-            "unsupported unquoted shell value: {value}"
-        );
-        Ok(value.to_owned())
+    if let Some(inner) = value.strip_prefix('"') {
+        return inner
+            .strip_suffix('"')
+            .map(str::to_owned)
+            .ok_or_else(|| eyre::eyre!("unterminated double-quoted shell value: {value}"));
     }
+    if let Some(inner) = value.strip_prefix('\'') {
+        return inner
+            .strip_suffix('\'')
+            .map(str::to_owned)
+            .ok_or_else(|| eyre::eyre!("unterminated single-quoted shell value: {value}"));
+    }
+    ensure!(
+        !value.is_empty()
+            && !value.chars().any(char::is_whitespace)
+            && !value.contains('"')
+            && !value.contains('\''),
+        "unsupported unquoted shell value: {value}"
+    );
+    Ok(value.to_owned())
 }
 
 #[cfg(test)]
@@ -239,37 +246,32 @@ mod tests {
     //! Negative cases for the tested-example loader.
     //!
     //! The guide currently uses backtick fences, but the loader must reject an
-    //! unmarked fence of either CommonMark character and accept a marked tilde
-    //! fence, so a future guide cannot bypass the tested-example contract.
+    //! unmarked fence of either CommonMark character, blockquoted fences, and
+    //! unterminated shell quotes, and accept a marked tilde fence, so a future
+    //! guide cannot bypass the tested-example contract.
 
     use eyre::{Result, bail, ensure};
+    use rstest::rstest;
 
-    use super::parse_examples;
+    use super::{parse_examples, shell_environment};
 
-    /// Proves an unmarked tilde fence fails like an unmarked backtick fence.
-    #[test]
-    fn unmarked_tilde_fence_is_rejected() -> Result<()> {
-        let Err(error) = parse_examples("~~~sh\nexport APP_PORT=\"8080\"\n~~~\n") else {
-            bail!("an unmarked tilde fence should be rejected");
-        };
-        ensure!(
-            error.to_string().contains("unmarked fenced example"),
-            "the error should report the unmarked fence: {error}"
-        );
-        Ok(())
+    /// The stage that must reject an invalid example.
+    #[derive(Clone, Copy)]
+    enum RejectionStage {
+        /// `parse_examples` rejects the Markdown source.
+        Parse,
+        /// Parsing the example's shell environment rejects it.
+        Environment,
     }
 
-    /// Proves an unmarked backtick fence remains rejected.
-    #[test]
-    fn unmarked_backtick_fence_is_rejected() -> Result<()> {
-        let Err(error) = parse_examples("```sh\nexport APP_PORT=\"8080\"\n```\n") else {
-            bail!("an unmarked backtick fence should be rejected");
-        };
-        ensure!(
-            error.to_string().contains("unmarked fenced example"),
-            "the error should report the unmarked fence: {error}"
-        );
-        Ok(())
+    /// One invalid example and the diagnostic substring it must produce.
+    struct RejectedExampleCase {
+        /// Markdown source containing the invalid example.
+        source: &'static str,
+        /// Diagnostic substring the rejection must contain.
+        expected: &'static str,
+        /// Stage that must reject the example.
+        stage: RejectionStage,
     }
 
     /// Proves a marked tilde fence is parsed with its language and body.
@@ -290,31 +292,65 @@ mod tests {
         Ok(())
     }
 
-    /// Proves an unmarked blockquoted fence is rejected.
-    #[test]
-    fn unmarked_blockquoted_fence_is_rejected() -> Result<()> {
-        let Err(error) = parse_examples("> ~~~sh\n> echo untested\n> ~~~\n") else {
-            bail!("an unmarked blockquoted fence should be rejected");
-        };
-        ensure!(
-            error.to_string().contains("unmarked fenced example"),
-            "the error should report the unmarked fence: {error}"
-        );
-        Ok(())
-    }
-
-    /// Proves a marked blockquoted fence is rejected explicitly.
-    #[test]
-    fn marked_blockquoted_fence_is_rejected() -> Result<()> {
-        let Err(error) =
-            parse_examples("<!-- tested-example: demo -->\n> ~~~sh\n> echo untested\n> ~~~\n")
-        else {
-            bail!("a marked blockquoted fence should be rejected");
-        };
-        ensure!(
-            error.to_string().contains("blockquoted fence"),
-            "the error should name the blockquoted fence: {error}"
-        );
+    /// Proves every invalid example is rejected at its documented stage.
+    #[rstest]
+    #[case::unmarked_backtick(RejectedExampleCase {
+        source: "```sh\nexport APP_PORT=\"8080\"\n```\n",
+        expected: "unmarked fenced example",
+        stage: RejectionStage::Parse,
+    })]
+    #[case::unmarked_tilde(RejectedExampleCase {
+        source: "~~~sh\nexport APP_PORT=\"8080\"\n~~~\n",
+        expected: "unmarked fenced example",
+        stage: RejectionStage::Parse,
+    })]
+    #[case::unmarked_blockquoted(RejectedExampleCase {
+        source: "> ~~~sh\n> echo untested\n> ~~~\n",
+        expected: "unmarked fenced example",
+        stage: RejectionStage::Parse,
+    })]
+    #[case::marked_blockquoted(RejectedExampleCase {
+        source: "<!-- tested-example: demo -->\n> ~~~sh\n> echo untested\n> ~~~\n",
+        expected: "blockquoted fence",
+        stage: RejectionStage::Parse,
+    })]
+    #[case::unmatched_double_quote(RejectedExampleCase {
+        source: "<!-- tested-example: demo -->\n```sh\nexport APP_PORT=\"8080\n```\n",
+        expected: "unterminated double-quoted",
+        stage: RejectionStage::Environment,
+    })]
+    #[case::unmatched_single_quote(RejectedExampleCase {
+        source: "<!-- tested-example: demo -->\n```sh\nexport APP_PORT='8080\n```\n",
+        expected: "unterminated single-quoted",
+        stage: RejectionStage::Environment,
+    })]
+    fn invalid_examples_are_rejected(#[case] case: RejectedExampleCase) -> Result<()> {
+        match case.stage {
+            RejectionStage::Parse => {
+                let Err(error) = parse_examples(case.source) else {
+                    bail!("the example should be rejected while parsing");
+                };
+                ensure!(
+                    error.to_string().contains(case.expected),
+                    "the parse error should contain {:?}: {error}",
+                    case.expected
+                );
+            }
+            RejectionStage::Environment => {
+                let examples = parse_examples(case.source)?;
+                let demo = examples
+                    .get("demo")
+                    .ok_or_else(|| eyre::eyre!("missing demo example"))?;
+                let Err(error) = shell_environment(demo) else {
+                    bail!("the example should be rejected while parsing its environment");
+                };
+                ensure!(
+                    error.to_string().contains(case.expected),
+                    "the environment error should contain {:?}: {error}",
+                    case.expected
+                );
+            }
+        }
         Ok(())
     }
 }

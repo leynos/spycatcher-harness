@@ -310,14 +310,12 @@ byte-identical to the immutable upstream commit, and their relative links are
 mapped to that commit.
 
 The baseline nextest inventory was 484 cases with no skips; the migrated
-inventory is 517 cases with no skips, the difference being thirty-three new
-regression cases (twenty-five functions: thirteen `rstest` functions, including
-four parameterized tables, two `proptest` properties, and ten migration-guide
-tests with five example tests and five loader tests). Doctests remain at 28
-passed with four ignored. The localized help, version, and parse-error
-snapshots are unchanged. All nine repository gates pass on the final tree,
-including `make lint` with Rustdoc, Clippy, and Whitaker, and `make msrv-check`
-on Rust 1.89.0.
+inventory is 519 cases with no skips, the difference being thirty-five new
+regression cases across the layering, property, and migration-guide suites.
+Doctests remain at 28 passed with four ignored. The localized help, version,
+and parse-error snapshots are unchanged. All nine repository gates pass on the
+final tree, including `make lint` with Rustdoc, Clippy, and Whitaker, and
+`make msrv-check` on Rust 1.89.0.
 
 Lesson: a naive manifest bump would not adopt the release's conflict contract,
 and naively routing the process path through `CsvEnv` changed boolean-like
@@ -522,11 +520,12 @@ error, never a silent default.
   corrective examples through the explicit-source loader, and loads the
   three-file before chain and two-file after chain from fixture directories.
   Loader unit tests reject an unmarked backtick, tilde, or blockquoted fence,
-  reject a marked blockquoted fence, and parse a marked tilde fence.
-  Non-vacuity: each corrective example is applied to the scalar-parent
-  environment and must remove the key it names, the scalar-parent example must
-  fail with `CliConfigError::Merge`, and both chain shapes must load the same
-  ancestor value, so a copied or drift-prone guide fails the suite.
+  reject a marked blockquoted fence, parse a marked tilde fence, and reject
+  unmatched single or double quotes in shell values. Non-vacuity: each
+  corrective example is applied to the scalar-parent environment and must
+  remove the key it names, the scalar-parent example must fail with
+  `CliConfigError::Merge`, and both chain shapes must load the same ancestor
+  value, so a copied or drift-prone guide fails the suite.
 - `INV-NAMESPACE`: existing
   `record_only_values_do_not_leak_to_other_subcommands` parameterized case
   remains present and passes.
@@ -621,9 +620,9 @@ findings, and merge when the repository checks are at equilibrium.
 - Conformance check: requirements satisfied; adapter boundary unchanged;
   upstream assumptions valid; authorized dependency only; no trust boundary
   change; trace links current.
-- Recovery: revert the manifest and lockfile with
-  `git checkout -- Cargo.toml Cargo.lock`; the new tests remain valid on the
-  older graph except where they pin new semantics.
+- Recovery: restore the manifest and lockfile from the recorded pre-migration
+  revision with `git restore --source f68c6d7 -- Cargo.toml Cargo.lock`; the
+  new tests remain valid on the older graph except where they pin new semantics.
 - Remaining gaps: full gates, MSRV, documentation updates, and delivery.
 - Compatibility decision: none; the application is the only consumer and it
   moves with the dependency.
@@ -721,12 +720,14 @@ Quality method: the repository's Make targets and the hosted CI workflow.
 ## Idempotence and recovery
 
 The import can be repeated by re-downloading the immutable URLs and checking
-the digests. The dependency bump can be reverted with
-`git checkout -- Cargo.toml Cargo.lock`. Test fixtures use temporary
-directories and `MapEnv`, so they leave no process or filesystem state. Gate
-logs are append-only evidence under `/tmp`; re-running a gate overwrites only
-its own log. If admission is unhealthy, stop and report the full
-`build-limits-status` output rather than bypassing it.
+the digests. The dependency bump can be reverted by restoring both files from
+the recorded pre-migration revision with
+`git restore --source f68c6d7 -- Cargo.toml Cargo.lock`, or by reverting the
+dependency-update commit; keep the manifest and lockfile as a pair. Test
+fixtures use temporary directories and `MapEnv`, so they leave no process or
+filesystem state. Gate logs are append-only evidence under `/tmp`; re-running a
+gate overwrites only its own log. If admission is unhealthy, stop and report
+the full `build-limits-status` output rather than bypassing it.
 
 ## Artefacts and notes
 
@@ -832,7 +833,7 @@ reading process state.
   user's guide, and indexed it in the documentation contents.
 - 2026-12-03: Marked every guide fence with a `tested-example` identifier,
   added the strict loader and loader tests, and corrected the `extends`
-  relative-path example. The migrated inventory is now 517 cases.
+  relative-path example. The migrated inventory is now 519 cases.
 - 2026-12-03: Documented the migration-guide example tooling and the
   isolated-process `isolated_cli` fixture in the developer's guide, clearing
   the final Developer Documentation pre-merge warning.
