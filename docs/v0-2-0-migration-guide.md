@@ -14,6 +14,9 @@ Both conditions now fail configuration loading with a diagnostic, so a
 deployment that relied on the earlier silent resolution must change its
 configuration before upgrading.
 
+If you set `SPYCATCHER_HARNESS_LOCALE`, `--locale`, or `--fallback-locale`, read
+[Localization behaviour](#3-localization-behaviour) as well.
+
 ## Impact at a glance
 
 | Priority    | Area                    | What to do                                                                       |
@@ -105,13 +108,34 @@ until every chain has at most 64 files. `extends` paths resolve relative to the
 including file, so a file in `team/` names a sibling as `shared.toml`, not
 `team/shared.toml`.
 
+## 3. Localization behaviour
+
+The release ships a translated message catalogue for each locale listed in the
+[translator's guide](translators-guide.md#shipped-locales). CLI help, version,
+and parse errors render from the catalogue selected by
+`SPYCATCHER_HARNESS_LOCALE`, then `SPYCATCHER_HARNESS_FALLBACK_LOCALE`, then
+`en-US`. Harness error messages resolve `--locale` and `--fallback-locale`
+through the same deterministic resolver.
+
+A requested locale with no shipped catalogue resolves to `en-US` instead of
+failing. A `fallback_locale` that names an unshipped but valid language
+identifier therefore loads `en-US`; an identifier that does not parse still
+fails startup.
+
+The library exposes `spycatcher_harness::i18n::shipped_catalogues()` and
+`resolve_catalogue` for applications that offer or validate a locale choice.
+Every catalogue other than `en-US` is a first-draft translation awaiting
+native-speaker review; read the [translator's guide](translators-guide.md)
+before relying on translated text.
+
 ## What does not need to change
 
-CLI flags, subcommand names, localization, cassette formats, and generated
-output are unchanged. Layer precedence remains CLI over environment over
-configuration files over defaults, and `extends` chains of 64 or fewer files
-still merge ancestor values. The OrthoConfig facade's default features are
-unchanged.
+CLI flags, subcommand names, cassette formats, and generated output are
+unchanged. Localization is covered in
+[Localization behaviour](#3-localization-behaviour). Layer precedence remains
+CLI over environment over configuration files over defaults, and `extends`
+chains of 64 or fewer files still merge ancestor values. The OrthoConfig
+facade's default features are unchanged.
 
 ## Migration checklist
 

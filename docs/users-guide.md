@@ -15,8 +15,11 @@ Verify is currently a CLI-only command for cassette and configuration checks.
 >
 > **Upcoming 0.2.0 changes:** the configuration loader now rejects a key
 > supplied both as a scalar and as a nested object, and `extends` chains longer
-> than 64 files. See the
-> [v0.2.0 migration guide](v0-2-0-migration-guide.md) before upgrading.
+> than 64 files. CLI help and harness errors now render from the shipped
+> catalogue for the requested locale, and an unshipped fallback locale loads
+> `en-US` instead of failing startup. See the
+> [v0.2.0 migration guide](v0-2-0-migration-guide.md#3-localization-behaviour)
+> before upgrading.
 
 ## Library API
 
