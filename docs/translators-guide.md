@@ -421,10 +421,13 @@ check for translated catalogues.
   shipped locale renders a harness error, a parse error, and a subcommand
   description from its own catalogue with the arguments interpolated.
 - **Binary** (`tests/binary_localization_e2e.rs`): the compiled binary prints
-  translated help when `SPYCATCHER_HARNESS_LOCALE` names a shipped locale or a
-  region of one, in addition to the existing `en-US` snapshots and
-  diagnostic-switch cases. The unit tests in `src/bin/spycatcher_harness.rs`
-  cover the same resolution for the startup language loader.
+  translated help and parse errors when `SPYCATCHER_HARNESS_LOCALE` names a
+  shipped locale or a region of one, renders a translated harness error for a
+  non-English `--locale`, falls back to `en-US` help for an unshipped or unset
+  locale, and keeps help on the environment-driven early locale even when
+  `--locale` names another catalogue. The unit tests in
+  `src/bin/spycatcher_harness.rs` cover the same resolution for the startup
+  language loader.
 - **Library rendering** (`src/i18n/tests.rs`): each harness error renders from
   the `en-US` catalogue with Fluent's isolation marks intact, and an unloaded
   loader falls back to the untranslated text.

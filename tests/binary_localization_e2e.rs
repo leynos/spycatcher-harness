@@ -17,6 +17,7 @@ use eyre::WrapErr as _;
 use rstest::rstest;
 use spycatcher_harness::cli::localizer::{DISABLE_LOCALIZATION_ENV, build_cli_localizer};
 use support::{
+    PRIMARY_LOCALE_ENV,
     assert_default_locale_fallback_help,
     assert_falsy_diagnostic_help,
     assert_primary_locale_fallback_help,
@@ -37,6 +38,33 @@ fn localized_cli_output(args: &[&str]) -> std::io::Result<Output> {
     command.env_clear().args(args);
     coverage_profile::preserve_coverage_profile(&mut command);
     command.output()
+}
+
+/// Runs `args` in a fresh temporary directory with no inherited environment.
+///
+/// The temporary directory supplies the child's home and configuration roots,
+/// so the developer's files cannot change the expected error. `environment`
+/// adds child-only settings such as the early locale.
+///
+/// # Errors
+///
+/// Returns an error when the temporary directory cannot be created or the
+/// child process cannot run.
+fn isolated_cli_output(args: &[&str], environment: &[(&str, &str)]) -> eyre::Result<Output> {
+    let directory = tempfile::tempdir().wrap_err("create isolated CLI directory")?;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_spycatcher-harness"));
+    command
+        .env_clear()
+        .current_dir(directory.path())
+        .env("HOME", directory.path())
+        .env("XDG_CONFIG_HOME", directory.path())
+        .env("XDG_CONFIG_DIRS", directory.path())
+        .args(args);
+    for (key, value) in environment {
+        command.env(key, value);
+    }
+    coverage_profile::preserve_coverage_profile(&mut command);
+    command.output().wrap_err("execute isolated CLI subprocess")
 }
 
 /// Runs `args` and returns the localized stdout, rejecting diagnostics.
@@ -114,38 +142,133 @@ fn binary_can_disable_cli_localization_for_diagnostics() {
     assert!(!stdout.contains("records upstream LLM API traffic into cassettes"));
 }
 
-/// Proves startup diagnostics honour the early locale flags.
+/// Runs `args` and returns the `Error:` line from record startup.
 ///
-/// The child gets its own home and XDG roots so a developer's real
-/// configuration cannot change the expected error.
-#[test]
-fn binary_uses_locale_flags_for_startup_error_rendering() {
-    let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_spycatcher-harness"));
-    command
-        .env_clear()
-        .current_dir(temp_dir.path())
-        .env("HOME", temp_dir.path())
-        .env("XDG_CONFIG_HOME", temp_dir.path())
-        .env("XDG_CONFIG_DIRS", temp_dir.path())
-        .args(["record", "--locale", "en-GB", "--fallback-locale", "en-US"]);
-    coverage_profile::preserve_coverage_profile(&mut command);
-    let output = command.output().expect("binary should execute");
-
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "record mode without upstream should exit one"
-    );
-    assert!(output.stdout.is_empty(), "startup errors belong on stderr");
-    let stderr = String::from_utf8(output.stderr).expect("stderr should be UTF-8");
-    let error_line = stderr
+/// Record mode without an upstream fails before serving, so this captures the
+/// harness error rendering path in the real binary. The child gets its own
+/// home and XDG roots so the developer's real configuration cannot change the
+/// expected error.
+///
+/// # Errors
+///
+/// Returns an error when the child fails to run, does not exit one, writes to
+/// stdout, or does not emit a UTF-8 `Error:` line on stderr.
+fn record_startup_error_line(args: &[&str]) -> eyre::Result<String> {
+    let output = isolated_cli_output(args, &[])?;
+    if output.status.code() != Some(1) {
+        eyre::bail!(
+            "record mode without upstream should exit one, got {:?}",
+            output.status.code()
+        );
+    }
+    if !output.stdout.is_empty() {
+        eyre::bail!("startup errors belong on stderr");
+    }
+    let stderr = String::from_utf8(output.stderr).wrap_err("stderr should be UTF-8")?;
+    stderr
         .lines()
         .find(|line| line.starts_with("Error:"))
-        .expect("stderr should contain an Error: line");
+        .map(str::to_owned)
+        .ok_or_else(|| eyre::eyre!("stderr should contain an Error: line: {stderr}"))
+}
+
+/// Proves startup diagnostics honour the early locale flags.
+#[test]
+fn binary_uses_locale_flags_for_startup_error_rendering() {
+    let error_line =
+        record_startup_error_line(&["record", "--locale", "en-GB", "--fallback-locale", "en-US"])
+            .expect("record startup should fail with a localized error line");
+
     insta::assert_snapshot!(
         error_line,
         @"Error: failed to start harness: invalid configuration: \u{2068}upstream configuration is required for record mode\u{2069}"
+    );
+}
+
+/// A shipped non-English catalogue renders parse errors from the early locale.
+#[test]
+fn binary_localizes_parse_errors_from_the_early_locale() {
+    let output = isolated_cli_output(&["replay", "--not-a-flag"], &[(PRIMARY_LOCALE_ENV, "gd")])
+        .expect("isolated CLI run should start");
+
+    assert_eq!(output.status.code(), Some(2), "parse errors must exit two");
+    assert!(output.stdout.is_empty(), "parse errors belong on stderr");
+    let stderr = String::from_utf8(output.stderr).expect("stderr should be UTF-8");
+    assert!(
+        stderr.contains("argamaid neo-aithnichte"),
+        "Gaelic catalogue must render the parse error: {stderr}"
+    );
+    assert!(
+        !stderr.contains("unknown argument"),
+        "parse error must not fall back to the source text: {stderr}"
+    );
+}
+
+/// A valid locale with no shipped catalogue renders source help quietly.
+#[test]
+fn binary_falls_back_to_source_help_for_unshipped_locale() {
+    let output =
+        diagnostic_help(None, Some("tlh"), None).expect("unshipped locale help should run");
+    let control =
+        diagnostic_help(None, Some("en-US"), None).expect("en-US control help should run");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "unshipped locale help must exit zero"
+    );
+    assert_eq!(
+        output.stdout, control.stdout,
+        "tlh must render the en-US catalogue"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "an unshipped locale must not warn: {}",
+        output.stderr
+    );
+}
+
+/// A non-English `--locale` renders the harness error from that catalogue.
+#[test]
+fn binary_uses_locale_flag_for_translated_harness_errors() {
+    let error_line =
+        record_startup_error_line(&["record", "--locale", "gd", "--fallback-locale", "en-US"])
+            .expect("record startup should fail with a localized error line");
+
+    assert!(
+        error_line.contains("rèiteachadh mì-dhligheach"),
+        "Gaelic catalogue must render the harness error: {error_line}"
+    );
+    assert!(
+        !error_line.contains("invalid configuration"),
+        "harness error must not fall back to the source text: {error_line}"
+    );
+}
+
+/// `--locale` is a subcommand option, so help keeps the early locale.
+#[test]
+fn binary_locale_flag_does_not_select_the_help_catalogue() {
+    let output = isolated_cli_output(&["record", "--locale", "gd", "--help"], &[])
+        .expect("localized subcommand help should run");
+    let control = isolated_cli_output(&["record", "--help"], &[])
+        .expect("control subcommand help should run");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "subcommand help must exit zero"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "subcommand help must not write diagnostics: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("help stdout should be UTF-8");
+    let control_stdout = String::from_utf8(control.stdout).expect("control stdout should be UTF-8");
+    assert_eq!(stdout, control_stdout, "--locale must not change help text");
+    assert!(
+        stdout.contains("Proxy to upstream and record interactions."),
+        "help must remain the source text: {stdout}"
     );
 }
 
