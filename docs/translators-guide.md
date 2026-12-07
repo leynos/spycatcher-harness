@@ -384,13 +384,14 @@ Technical checks, which the test suite enforces:
 - [ ] No attributes, terms, or select expressions.
 - [ ] No bidirectional control characters.
 - [ ] The literal tokens survive within each named message, and the
-      configuration example's lines survive in order inside
+      configuration example keeps the expected TOML structure inside
       `cli-after_long_help`.
 - [ ] A non-English catalogue is not a copy of the source.
 
-The test compares the configuration example as an ordered sequence of lines in
-the parsed `cli-after_long_help` value. The indentation and the translated
-prose around those lines are not fixed.
+The test extracts the example from the parsed `cli-after_long_help` value,
+parses it as TOML, and checks the `cmds.record` and `cmds.record.upstream`
+values. The indentation and the translated prose around the example are not
+fixed.
 
 Linguistic checks, which only a reviewer can make:
 

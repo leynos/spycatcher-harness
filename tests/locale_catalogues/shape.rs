@@ -13,6 +13,12 @@ use fluent_syntax::{
     parser,
 };
 
+/// Marks a variable placeable in [`MessageShape::text_with_boundaries`].
+///
+/// The Unicode object replacement character does not appear in shipped
+/// catalogue text, so a literal token cannot match across a placeable.
+pub(crate) const PLACEABLE_BOUNDARY: char = '\u{FFFC}';
+
 /// One message reduced to what a translation must preserve or change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MessageShape {
@@ -22,6 +28,8 @@ pub(crate) struct MessageShape {
     pub(crate) variables: BTreeSet<String>,
     /// Literal text and string literals in order, without placeables.
     pub(crate) text: String,
+    /// Literal text with a boundary marker at each variable placeable.
+    pub(crate) text_with_boundaries: String,
 }
 
 /// Parses `source` into message shapes, in catalogue order.
@@ -65,6 +73,7 @@ fn plain_message_shape(message: &Message<&str>) -> Result<MessageShape, String> 
         id: id.to_owned(),
         variables: BTreeSet::new(),
         text: String::new(),
+        text_with_boundaries: String::new(),
     };
     collect_pattern(pattern, &mut shape).map_err(|reason| format!("{id} {reason}"))?;
     Ok(shape)
@@ -83,6 +92,7 @@ fn collect_element(element: &PatternElement<&str>, shape: &mut MessageShape) -> 
     match element {
         PatternElement::TextElement { value } => {
             shape.text.push_str(value);
+            shape.text_with_boundaries.push_str(value);
             Ok(())
         }
         PatternElement::Placeable { expression } => collect_expression(expression, shape),
@@ -105,10 +115,12 @@ fn collect_inline(inline: &InlineExpression<&str>, shape: &mut MessageShape) -> 
     match inline {
         InlineExpression::VariableReference { id } => {
             shape.variables.insert(id.name.to_owned());
+            shape.text_with_boundaries.push(PLACEABLE_BOUNDARY);
             Ok(())
         }
         InlineExpression::StringLiteral { value } => {
             shape.text.push_str(value);
+            shape.text_with_boundaries.push_str(value);
             Ok(())
         }
         InlineExpression::Placeable { expression } => collect_expression(expression, shape),
