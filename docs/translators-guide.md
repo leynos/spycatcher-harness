@@ -142,6 +142,12 @@ renders as stock `clap` text. Because the catalogue tests require every shipped
 catalogue to carry the full message set, per-message fallback is a safety net,
 not a translation strategy.
 
+The requested locale is resolved before the fallback. An unshipped request
+therefore resolves to `en-US`, and the configured fallback is consulted only
+for messages `en-US` lacks. This precedence is recorded in
+[ADR 0003](adrs/adr-0003-resolve-locales-to-shipped-catalogues-with-per-language-rules.md);
+name the desired locale as the requested locale when it must render.
+
 ## 3. File structure
 
 Catalogues live under `i18n/`, one directory per tag, each holding one file:
@@ -377,8 +383,14 @@ Technical checks, which the test suite enforces:
 - [ ] Every message uses exactly the source message's variables.
 - [ ] No attributes, terms, or select expressions.
 - [ ] No bidirectional control characters.
-- [ ] The literal tokens and the configuration example survive unchanged.
+- [ ] The literal tokens survive within each named message, and the
+      configuration example's lines survive in order inside
+      `cli-after_long_help`.
 - [ ] A non-English catalogue is not a copy of the source.
+
+The test compares the configuration example as an ordered sequence of lines in
+the parsed `cli-after_long_help` value. The indentation and the translated
+prose around those lines are not fixed.
 
 Linguistic checks, which only a reviewer can make:
 

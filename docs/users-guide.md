@@ -16,8 +16,10 @@ Verify is currently a CLI-only command for cassette and configuration checks.
 > **Upcoming 0.2.0 changes:** the configuration loader now rejects a key
 > supplied both as a scalar and as a nested object, and `extends` chains longer
 > than 64 files. CLI help and harness errors now render from the shipped
-> catalogue for the requested locale, and an unshipped fallback locale loads
-> `en-US` instead of failing startup. See the
+> catalogue for the requested locale; a related regional catalogue is used
+> when one exists, and a locale with no matching catalogue uses `en-US`. A
+> fallback locale with no catalogue now loads `en-US` instead of failing
+> startup. See the
 > [v0.2.0 migration guide](v0-2-0-migration-guide.md#3-localization-behaviour)
 > before upgrading.
 
@@ -432,8 +434,11 @@ layering under `cmds.record.upstream`.
 
 `--locale` selects the preferred BCP 47 language identifier for localized
 application messages. `--fallback-locale` selects the deterministic fallback
-locale and defaults to `en-US`. Invalid language identifiers fail startup
-before the harness begins serving.
+locale and defaults to `en-US`. The requested locale is resolved first: an
+unshipped request resolves to `en-US`, so the fallback is consulted only for
+messages that the resolved requested catalogue lacks. Set `--locale` to the
+fallback when it must be the primary catalogue. Invalid language identifiers
+fail startup before the harness begins serving.
 
 ### Localized CLI help, version, and parse errors
 

@@ -117,16 +117,26 @@ and parse errors render from the catalogue selected by
 `en-US`. Harness error messages resolve `--locale` and `--fallback-locale`
 through the same deterministic resolver.
 
-A requested locale with no shipped catalogue resolves to `en-US` instead of
-failing. A `fallback_locale` that names an unshipped but valid language
-identifier therefore loads `en-US`; an identifier that does not parse still
-fails startup.
+A regional or script request without an exact catalogue resolves to the related
+catalogue the rules select: `fr-CA` renders `fr`, and `en-AU` renders `en-GB`.
+A locale with no matching catalogue, such as `tlh`, resolves to `en-US` instead
+of failing. A `fallback_locale` that names such a locale therefore loads
+`en-US`; an identifier that does not parse still fails startup.
+
+The requested locale's resolved catalogue is the primary. The configured
+fallback supplies only messages the primary lacks, so an unshipped request
+resolves to `en-US` before the fallback is considered. This differs from the
+pre-0.2.0 selector, which skipped an unshipped request and selected the
+fallback; name the desired catalogue as the requested locale when it must
+render.
 
 The library exposes `spycatcher_harness::i18n::shipped_catalogues()` and
 `resolve_catalogue` for applications that offer or validate a locale choice.
 Every catalogue other than `en-US` is a first-draft translation awaiting
 native-speaker review; read the [translator's guide](translators-guide.md)
-before relying on translated text.
+before relying on translated text. The
+[user's guide](users-guide.md#localized-cli-help-version-and-parse-errors)
+describes the operator-facing behaviour.
 
 ## What does not need to change
 
@@ -145,6 +155,9 @@ facade's default features are unchanged.
       and shorten any chain longer than 64 files.
 - [ ] Start or verify each subcommand you use in each environment, because the
       conflict scan reads only the selected subcommand's namespace.
+- [ ] Review locale settings: a regional or script request now renders the
+      variant the rules select, and a request with no matching catalogue
+      resolves to `en-US`.
 - [ ] Update tests or fixtures that relied on the earlier silent resolution.
 
 ## Common errors and fixes

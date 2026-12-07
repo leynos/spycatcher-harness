@@ -233,11 +233,13 @@ mod tests {
         );
     }
 
-    /// Proves planned locales load the catalogues the harness ships for
-    /// them, and that an unshipped locale does not fail startup.
+    /// Proves planned locales load the catalogues the harness ships for them,
+    /// that an unshipped locale does not fail startup, and that an unshipped
+    /// requested locale takes the source catalogue before the fallback.
     #[rstest]
     #[case::regional_request(Some("zh-TW"), "en-US", "zh-Hant")]
     #[case::unshipped_fallback(Some("fr-CA"), "tlh", "fr")]
+    #[case::unshipped_requested_precedes_fallback(Some("tlh"), "fr", "en-US")]
     #[case::unshipped_everything(None, "tlh", "en-US")]
     #[case::regional_fallback_only(None, "es-MX", "es-419")]
     fn build_language_loader_resolves_shipped_catalogues(

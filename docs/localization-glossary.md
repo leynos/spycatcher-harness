@@ -191,8 +191,9 @@ locale section applies these notes.
   video cassette, and it is the natural choice where technical writing in that
   language accepts the metaphor. Do not replace the metaphor with a plain
   description such as "recording file" in one message and keep it in another.
-  Do not use a word for a cache or an archive: a cassette is replayed in order,
-  not looked up or stored for safe keeping.
+  Do not use a word for a cache or an archive: sequential replay consumes a
+  cassette's interactions in recorded order, while keyed replay matches them by
+  request hash. The cassette is a recording, not a lookup table or an archive.
 - **`record` and `replay`.** These are a verb pair, and they are also mode
   names and subcommand names. Choose one verb for each and keep the pair
   recognizably related to the cassette metaphor. Several languages use one

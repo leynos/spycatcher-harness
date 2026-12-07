@@ -29,7 +29,7 @@ cli-after_long_help =
     ネストされたキーには二重アンダースコアを使います。例:
     SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL。
 
-cli-record-about = アップストリームへプロキシし、インタラクションを記録します。
+cli-record-about = アップストリームへプロキシし、カセットにインタラクションを記録します。
 cli-replay-about = カセットからインタラクションを再生します。
 cli-verify-about = カセットと設定の整合性を検証します。
 

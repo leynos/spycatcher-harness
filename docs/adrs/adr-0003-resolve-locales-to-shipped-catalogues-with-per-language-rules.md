@@ -84,6 +84,14 @@ requires.
 - A locale with no shipped catalogue resolves to `en-US`. A `fallback_locale`
   that names such a locale no longer fails startup; an identifier that does not
   parse still does.
+- The startup plan resolves the requested and fallback locales independently.
+  An unshipped requested locale therefore resolves to `en-US` before the
+  configured fallback is considered: `en-US` is the primary catalogue, and the
+  fallback supplies only messages the primary lacks. This differs from the
+  pre-0.2.0 selector, which skipped an unshipped request and selected the
+  fallback. A caller that needs a shipped fallback for an unshipped request
+  should name it as the requested locale. The startup loader tests pin this
+  precedence.
 - The command-line localizer now renders translated help for every shipped
   locale. Before this decision it rendered `en-US` text for English and
   Japanese requests and stock `clap` text for every other language.

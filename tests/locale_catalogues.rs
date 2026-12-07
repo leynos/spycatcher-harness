@@ -36,24 +36,38 @@ const CATALOGUE_FILE_NAME: &str = "spycatcher-harness.ftl";
 /// Messages made only of literal tokens, identical in every catalogue.
 const LITERAL_ONLY_MESSAGES: &[&str] = &["cli-usage", "cli-version"];
 
-/// Source lines and tokens a translation must reproduce byte for byte.
-const LITERAL_TOKENS: &[&str] = &[
-    "cli-usage = { $binary } <COMMAND>",
-    "cli-version = { $version }",
-    "      { \"[\" }cmds.record{ \"]\" }",
-    "      cassette_name = \"session_a\"",
-    "      { \"[\" }cmds.record.upstream{ \"]\" }",
-    "      kind = \"openrouter\"",
-    "      base_url = \"https://openrouter.ai/api/v1\"",
-    "      api_key_env = \"OPENROUTER_API_KEY\"",
-    "`cmds`",
-    "CLI > env > ",
-    "SPYCATCHER_HARNESS_CMDS_<SUBCOMMAND>_...",
-    "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL",
-    "`=`",
-    "LLM",
-    "API",
-    "UTF-8",
+/// Literal tokens each named message must reproduce.
+///
+/// Matching by message identifier, rather than anywhere in the file, keeps a
+/// token in another message or in a comment from satisfying the check.
+const LITERAL_TOKENS: &[(&str, &[&str])] = &[
+    ("cli-usage", &["<COMMAND>"]),
+    ("cli-about", &["LLM", "API"]),
+    ("cli-long_about", &["LLM", "API"]),
+    (
+        "cli-after_long_help",
+        &[
+            "CLI > env > ",
+            "`cmds`",
+            "SPYCATCHER_HARNESS_CMDS_<SUBCOMMAND>_...",
+            "SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL",
+        ],
+    ),
+    ("clap-error-no-equals", &["`=`"]),
+    ("clap-error-invalid-utf8", &["UTF-8"]),
+];
+
+/// Configuration-example lines that must appear in order in the merge help.
+///
+/// The lines are matched inside the parsed `cli-after_long_help` value, so a
+/// comment or another message cannot satisfy them.
+const CONFIG_EXAMPLE_LINES: &[&str] = &[
+    "[cmds.record]",
+    "cassette_name = \"session_a\"",
+    "[cmds.record.upstream]",
+    "kind = \"openrouter\"",
+    "base_url = \"https://openrouter.ai/api/v1\"",
+    "api_key_env = \"OPENROUTER_API_KEY\"",
 ];
 
 /// Bidirectional controls, which catalogues must leave to the runtime.
@@ -121,15 +135,59 @@ fn compare_message(source: &MessageShape, translated: &MessageShape) -> Result<(
             source.id, translated.variables, source.variables
         ));
     }
+    if LITERAL_ONLY_MESSAGES.contains(&source.id.as_str()) && translated.text != source.text {
+        return Err(format!(
+            "{} is literal-only but its text changed to {:?}",
+            source.id, translated.text
+        ));
+    }
     Ok(())
 }
 
-/// Reports the first literal token missing from the catalogue text.
+/// Reports the first literal token missing from its named message.
 fn require_literal_tokens(catalogue: &ShippedCatalogue) -> Result<(), String> {
-    LITERAL_TOKENS
+    let shapes = message_shapes(catalogue.source())?;
+    for &(message_id, tokens) in LITERAL_TOKENS {
+        let shape = message_shape(&shapes, message_id)?;
+        for &token in tokens {
+            if !shape.text.contains(token) {
+                return Err(format!("{message_id} is missing literal {token:?}"));
+            }
+        }
+    }
+    require_ordered_lines(&shapes, "cli-after_long_help", CONFIG_EXAMPLE_LINES)
+}
+
+/// Finds the parsed message named `message_id`.
+fn message_shape<'a>(
+    shapes: &'a [MessageShape],
+    message_id: &str,
+) -> Result<&'a MessageShape, String> {
+    shapes
         .iter()
-        .find(|token| !catalogue.source().contains(**token))
-        .map_or(Ok(()), |token| Err(format!("missing literal {token:?}")))
+        .find(|shape| shape.id.as_str() == message_id)
+        .ok_or_else(|| format!("missing message {message_id}"))
+}
+
+/// Requires `lines` to appear in `message_id` in the given order.
+fn require_ordered_lines(
+    shapes: &[MessageShape],
+    message_id: &str,
+    lines: &[&str],
+) -> Result<(), String> {
+    let shape = message_shape(shapes, message_id)?;
+    let mut position = 0;
+    for &line in lines {
+        let tail = shape
+            .text
+            .get(position..)
+            .ok_or_else(|| format!("{message_id} has an invalid text boundary"))?;
+        let Some(found) = tail.find(line) else {
+            return Err(format!("{message_id} is missing ordered line {line:?}"));
+        };
+        position += found + line.len();
+    }
+    Ok(())
 }
 
 /// Reports the first bidirectional control character in the catalogue.
