@@ -34,6 +34,12 @@ documentation set.
   testable boundaries and dependency injection.
 - [Localizable Rust libraries with Fluent](localizable-rust-libraries-with-fluent.md)
   explains loader-injected localization for Rust libraries.
+- [Localization style guide](localization-styleguide.md) defines the voice,
+  tone, and writing mechanics of user-facing text in every locale.
+- [Localization glossary](localization-glossary.md) records source
+  terminology, literal tokens, and each shipped locale's register and terms.
+- [Translator's guide](translators-guide.md) explains the locale registry,
+  catalogue selection, Fluent mechanics, and how to add a translation.
 - [Complexity antipatterns and refactoring strategies](complexity-antipatterns-and-refactoring-strategies.md)
   catalogues complexity signals and practical refactoring approaches.
 - [OrthoConfig v0.9.0 migration guide](ortho-config-v0-9-0-migration-guide.md)
@@ -55,6 +61,8 @@ documentation set.
   records the CLI localization fallback decision.
 - [ADR 0002: Rust build standard](adrs/adr-0002-adopt-the-rust-build-standard.md)
   records the repository's Rust build configuration decision.
+- [ADR 0003: Resolve locales to shipped catalogues](adrs/adr-0003-resolve-locales-to-shipped-catalogues-with-per-language-rules.md)
+  records the deterministic locale resolution rules.
 - [Debugging plan for fake-program text-busy failures](debugging/debugging-plan-2026-10-14-fake-program-text-busy.md)
   captures investigation notes for a recurring test failure.
 

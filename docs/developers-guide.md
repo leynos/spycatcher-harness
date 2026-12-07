@@ -341,7 +341,7 @@ their support modules rather than growing `src/cli/mod.rs`.
 | `src/cli_help.rs`          | Stock long-form merge help used when CLI localization is disabled                |
 | `src/cli/localization.rs`  | Localization override selection and validation                                   |
 | `src/cli/localize_cmd.rs`  | `LocalizeCmd` adapter, per-command `$binary`/`$version`, localized parser        |
-| `src/cli/localizer.rs`     | Early locale selection and Fluent-backed CLI localizer construction              |
+| `src/cli/localizer.rs`     | Early locale and catalogue selection; Fluent-backed CLI localizer construction   |
 
 _Table 2: CLI adapter and support modules._
 
@@ -378,13 +378,34 @@ mutating process state.
 CLI argument/help modules remain at `src/cli_args.rs` and `src/cli_help.rs`,
 reached through `../` paths from `src/cli/mod.rs`.
 
-The `i18n` module owns the library Fluent assets at
-`i18n/en-US/spycatcher-harness.ftl`, exposes `HarnessLocalizations` for
-application loaders, and renders `HarnessError` values through
-`localize_harness_error(&FluentLanguageLoader, &HarnessError)`. Keep loader
-construction, locale detection, and process-global localization state out of
-library modules; callers inject a configured loader when they need localized
-text.
+The `i18n` module owns the library Fluent assets, one catalogue for each locale
+at `i18n/<tag>/spycatcher-harness.ftl`, with `en-US` as the source. It exposes
+`HarnessLocalizations` for application loaders, and renders `HarnessError`
+values through `localize_harness_error(&FluentLanguageLoader, &HarnessError)`.
+Keep loader construction, locale detection, and process-global localization
+state out of library modules; callers inject a configured loader when they need
+localized text.
+
+Its private `catalogues` child, `src/i18n/catalogues.rs`, is the registry of
+shipped locales. It embeds each catalogue with `include_str!`, so a registered
+tag without a file fails to compile, and exposes the list through
+`shipped_catalogues()` and `source_catalogue()`. Its sibling
+`src/i18n/resolution.rs` provides `resolve_catalogue`, a pure mapping from a
+requested locale to one shipped catalogue: the exact tag, then the language's
+rule in `LANGUAGE_RULES`, then the language's only catalogue, then `en-US`. The
+application still decides which locales to request and in what order, but both
+localization phases call `resolve_catalogue`, so help text and harness errors
+agree on the catalogue for a request and regional or script variants are never
+treated as interchangeable. Use the registry wherever a `'static` catalogue or
+the list of shipped tags is needed, and the resolver wherever a locale must be
+matched to a catalogue; do not add a second list of locales or call a generic
+language negotiator. `tests/locale_catalogues.rs` keeps the registry, the
+embedded `i18n/` tree, and an independent tag list in step, and enforces the
+catalogue contract described in the
+[translator's guide](translators-guide.md#11-testing-translations). Changes to
+user-facing wording follow the
+[localization style guide](localization-styleguide.md) and the
+[localization glossary](localization-glossary.md).
 
 The upstream adapter returns `ObservedResponse` values for non-stream responses
 and `StreamingObservedResponse` values for streamed responses. Non-stream

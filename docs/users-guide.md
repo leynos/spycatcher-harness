@@ -121,6 +121,15 @@ application-level responsibilities. The `spycatcher-harness` binary builds one
 language loader at startup from its layered localization configuration and uses
 the embedded English catalogue as the default fallback.
 
+The library ships a catalogue for each locale listed in the
+[translator's guide](translators-guide.md#shipped-locales).
+`spycatcher_harness::i18n::shipped_catalogues()` returns the same list at run
+time, so an application can offer or validate a locale choice without reading
+the embedded directory itself, and
+`spycatcher_harness::i18n::resolve_catalogue` maps a requested locale to the
+catalogue the harness ships for it. Every catalogue other than `en-US` is a
+first-draft translation awaiting native-speaker review.
+
 #### Security considerations
 
 Fluent argument substitution is named and does not re-parse argument values as
@@ -426,10 +435,18 @@ before the harness begins serving.
 ### Localized CLI help, version, and parse errors
 
 The binary renders `clap` help, version, and parse-error text through
-OrthoConfig's `Localizer` abstraction. The bundled en-US Fluent catalogue in
-`i18n/en-US/spycatcher-harness.ftl` contains the `cli-*` help strings,
+OrthoConfig's `Localizer` abstraction. Each bundled Fluent catalogue,
+`i18n/<tag>/spycatcher-harness.ftl`, contains the `cli-*` help strings,
 `cli-version`, and the `clap-error-*` parse-error strings used by the
-command-line interface.
+command-line interface. The binary renders them from the shipped catalogue for
+the early locale: `SPYCATCHER_HARNESS_LOCALE=cy` prints Welsh help, a regional
+request such as `fr-CA` uses the `fr` catalogue, `zh-TW` uses the Traditional
+Chinese catalogue, and a locale with no shipped catalogue uses `en-US`. Harness
+error messages resolve `--locale` and `--fallback-locale` the same way, so
+neither setting needs to name a shipped tag exactly. The
+[translator's guide](translators-guide.md#fallback-behaviour) lists the shipped
+locales and the selection rules. Headings and prefixes that `clap` prints
+itself, such as `Usage:`, `Commands:`, and `error:`, are not translated.
 
 CLI parsing happens before subcommand configuration has been fully merged, so
 help, version, and parse errors use a best-effort early locale. The binary
