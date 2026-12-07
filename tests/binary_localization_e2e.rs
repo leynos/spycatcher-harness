@@ -15,11 +15,12 @@ mod support;
 
 use eyre::WrapErr as _;
 use rstest::rstest;
-use spycatcher_harness::cli::localizer::DISABLE_LOCALIZATION_ENV;
+use spycatcher_harness::cli::localizer::{DISABLE_LOCALIZATION_ENV, build_cli_localizer};
 use support::{
     assert_default_locale_fallback_help,
     assert_falsy_diagnostic_help,
     assert_primary_locale_fallback_help,
+    assert_translated_help,
     assert_truthy_diagnostic_help,
     diagnostic_help,
 };
@@ -192,5 +193,40 @@ fn binary_diagnostic_invalid_both_warns_and_preserves_default_help() -> eyre::Re
     let output = diagnostic_help(None, Some("not_a_locale"), Some("also_invalid"))?;
     let control = diagnostic_help(None, Some("en-US"), Some("en-US"))?;
     assert_default_locale_fallback_help(&output, &control);
+    Ok(())
+}
+
+/// Looks up one subcommand description in the catalogue selected for `tag`.
+///
+/// # Errors
+///
+/// Returns an error when the tag does not parse or the catalogue lacks the
+/// message.
+fn record_description(tag: &str) -> eyre::Result<String> {
+    let locale = tag.parse().wrap_err("parse locale tag")?;
+    build_cli_localizer(locale)
+        .lookup("cli.record.about", None)
+        .ok_or_else(|| eyre::eyre!("{tag} catalogue lacks the record description"))
+}
+
+/// Proves the early locale variable selects a shipped translation for help.
+///
+/// The cases cover a locale without `OrthoConfig` defaults in each script
+/// family, and a regional request that must reach its language's catalogue.
+#[rstest]
+#[case::welsh("cy", "cy")]
+#[case::scottish_gaelic("gd", "gd")]
+#[case::arabic("ar", "ar")]
+#[case::japanese("ja", "ja")]
+#[case::canadian_french("fr-CA", "fr")]
+fn binary_renders_help_from_the_requested_catalogue(
+    #[case] requested: &str,
+    #[case] catalogue: &str,
+) -> eyre::Result<()> {
+    let output = diagnostic_help(None, Some(requested), None)?;
+    let translated = record_description(catalogue)?;
+    let source = record_description("en-US")?;
+
+    assert_translated_help(&output, requested, &translated, &source);
     Ok(())
 }

@@ -256,3 +256,40 @@ pub(crate) fn assert_default_locale_fallback_help(
         "captured diagnostics must not contain ANSI escapes",
     );
 }
+
+/// Checks that help came from a translated catalogue and not from the source.
+///
+/// `translated` and `source` are the same message rendered from the expected
+/// catalogue and from the source catalogue.
+#[track_caller]
+pub(crate) fn assert_translated_help(
+    output: &DiagnosticHelpOutput,
+    requested: &str,
+    translated: &str,
+    source: &str,
+) {
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "translated help must exit zero"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "a shipped locale must not produce diagnostics: {}",
+        output.stderr
+    );
+    assert_ne!(
+        translated, source,
+        "the catalogue for {requested} must translate the message"
+    );
+    assert!(
+        output.stdout.contains(translated),
+        "help for {requested} must use its catalogue: {}",
+        output.stdout
+    );
+    assert!(
+        !output.stdout.contains(source),
+        "help for {requested} must not fall back to the source text: {}",
+        output.stdout
+    );
+}
