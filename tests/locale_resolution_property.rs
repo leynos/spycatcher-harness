@@ -1,15 +1,29 @@
-//! Property tests for locale-to-catalogue resolution.
+//! Sampled property tests for locale-to-catalogue resolution.
 //!
 //! The example table in `tests/locale_selection.rs` pins representative
-//! requests. These properties exercise arbitrary valid language identifiers:
-//! every request resolves to a catalogue the harness ships, and the published
-//! per-language rules hold across generated script and region subtags.
+//! requests. These properties sample a varied set of languages, scripts,
+//! regions, and variants: every request resolves to a catalogue the harness
+//! ships, the published per-language rules hold, and resolution is
+//! repeatable. They are not exhaustive; the example table remains the
+//! authoritative set of named cases.
 
 use i18n_embed::unic_langid::LanguageIdentifier;
-use proptest::prelude::*;
+use proptest::{prelude::*, sample::select};
 use spycatcher_harness::i18n::{resolve_catalogue, shipped_catalogues};
 
-/// One generated locale request before it is parsed.
+/// Languages that ship exactly one catalogue and need no region rule.
+const SINGLE_CATALOGUE_LANGUAGES: &[&str] = &[
+    "ar", "cs", "cy", "da", "de", "el", "fa", "fi", "fr", "gd", "he", "hi", "hu", "id", "it", "ja",
+    "ko", "nb", "nl", "pl", "ro", "ru", "sv", "th", "tr", "uk", "vi",
+];
+
+/// Languages with a published script or region rule.
+const RULE_LANGUAGES: &[&str] = &["en", "es", "no", "pt", "zh"];
+
+/// Valid language identifiers the harness ships no catalogue for.
+const UNSHIPPED_LANGUAGES: &[&str] = &["nn", "sr", "tlh"];
+
+/// One sampled locale request before it is parsed.
 #[derive(Clone, Debug)]
 struct LocaleRequest {
     /// Primary language subtag.
@@ -18,13 +32,18 @@ struct LocaleRequest {
     script: Option<&'static str>,
     /// Optional region subtag.
     region: Option<&'static str>,
+    /// Optional variant subtag, which selection must ignore.
+    variant: Option<&'static str>,
 }
 
 impl LocaleRequest {
-    /// Renders the request as BCP 47 text in language-script-region order.
+    /// Renders the request as BCP 47 text in canonical subtag order.
     fn to_tag(&self) -> String {
         let mut tag = self.language.to_owned();
-        for subtag in [self.script, self.region].into_iter().flatten() {
+        for subtag in [self.script, self.region, self.variant]
+            .into_iter()
+            .flatten()
+        {
             tag.push('-');
             tag.push_str(subtag);
         }
@@ -32,29 +51,27 @@ impl LocaleRequest {
     }
 }
 
-/// Language subtags with a documented rule or a single shipped catalogue.
+/// Samples a language from the single-catalogue, rule, or unshipped sets.
 fn language() -> impl Strategy<Value = &'static str> {
     prop_oneof![
-        Just("cy"),
-        Just("de"),
-        Just("en"),
-        Just("es"),
-        Just("fr"),
-        Just("gd"),
-        Just("nb"),
-        Just("no"),
-        Just("pt"),
-        Just("tlh"),
-        Just("zh"),
+        select(SINGLE_CATALOGUE_LANGUAGES),
+        select(RULE_LANGUAGES),
+        select(UNSHIPPED_LANGUAGES),
     ]
 }
 
-/// Script subtags, including the two the Chinese rule distinguishes.
+/// Samples script subtags, including those the Chinese rule distinguishes.
 fn script() -> impl Strategy<Value = Option<&'static str>> {
-    prop_oneof![Just(None), Just(Some("Hans")), Just(Some("Hant"))]
+    prop_oneof![
+        Just(None),
+        Just(Some("Hans")),
+        Just(Some("Hant")),
+        Just(Some("Cyrl")),
+        Just(Some("Latn")),
+    ]
 }
 
-/// Region subtags named by the rules, plus unnamed and other regions.
+/// Samples named regions, other regions, and the bare language.
 fn region() -> impl Strategy<Value = Option<&'static str>> {
     prop_oneof![
         Just(None),
@@ -73,19 +90,31 @@ fn region() -> impl Strategy<Value = Option<&'static str>> {
         Just(Some("MX")),
         Just(Some("AO")),
         Just(Some("DE")),
+        Just(Some("FR")),
+        Just(Some("CA")),
+        Just(Some("JP")),
+        Just(Some("IN")),
     ]
 }
 
-/// Builds a request from generated language, script, and region subtags.
+/// Samples variant subtags, which the resolver must ignore.
+fn variant() -> impl Strategy<Value = Option<&'static str>> {
+    prop_oneof![Just(None), Just(Some("valencia")), Just(Some("1996"))]
+}
+
+/// Builds a request from sampled language, script, region, and variant.
 fn locale_request() -> impl Strategy<Value = LocaleRequest> {
-    (language(), script(), region()).prop_map(|(language, script, region)| LocaleRequest {
-        language,
-        script,
-        region,
+    (language(), script(), region(), variant()).prop_map(|(language, script, region, variant)| {
+        LocaleRequest {
+            language,
+            script,
+            region,
+            variant,
+        }
     })
 }
 
-/// Parses generated BCP 47 text, failing the property if the generator is wrong.
+/// Parses sampled BCP 47 text, failing the property if the generator is wrong.
 fn parse_request(request: &LocaleRequest) -> Result<LanguageIdentifier, TestCaseError> {
     let tag = request.to_tag();
     tag.parse()
@@ -94,11 +123,14 @@ fn parse_request(request: &LocaleRequest) -> Result<LanguageIdentifier, TestCase
 
 /// Returns the catalogue the published rules assign to `request`.
 ///
-/// A script subtag matters only to the Chinese rule; every other language
-/// ignores it and follows its region or bare-language default.
+/// Variant subtags never affect selection. A script subtag matters only to the
+/// Chinese rule; every other language follows its region or bare-language
+/// default.
 fn expected_catalogue(request: &LocaleRequest) -> &'static str {
+    if SINGLE_CATALOGUE_LANGUAGES.contains(&request.language) {
+        return request.language;
+    }
     match request.language {
-        "cy" | "de" | "fr" | "gd" | "nb" => request.language,
         "no" => "nb",
         "zh" => chinese_catalogue(request),
         "en" => english_catalogue(request.region),
@@ -143,7 +175,7 @@ fn portuguese_catalogue(region: Option<&'static str>) -> &'static str {
 }
 
 proptest! {
-    /// Every generated request resolves to a catalogue the harness ships.
+    /// Every sampled request resolves to a catalogue the harness ships.
     #[test]
     fn generated_requests_resolve_to_a_shipped_catalogue(request in locale_request()) {
         let parsed = parse_request(&request)?;
@@ -158,13 +190,21 @@ proptest! {
         );
     }
 
-    /// The published language rules hold for generated script and region subtags.
+    /// The published rules hold and the same request resolves the same way.
     #[test]
-    fn documented_language_rules_hold(request in locale_request()) {
+    fn documented_language_rules_hold_and_repeat(request in locale_request()) {
         let parsed = parse_request(&request)?;
         let resolved = resolve_catalogue(&parsed).tag();
         let expected = expected_catalogue(&request);
 
         prop_assert_eq!(resolved, expected, "for {}", request.to_tag());
+
+        let reparsed = parse_request(&request)?;
+        prop_assert_eq!(
+            resolve_catalogue(&reparsed).tag(),
+            resolved,
+            "repeated resolution for {}",
+            request.to_tag()
+        );
     }
 }

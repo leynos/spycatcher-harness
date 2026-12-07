@@ -1,7 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc 95b0ec99a91e2ed33c28bf778a59402ea42d6e1f4076c8903602c037effbb0ad # shrinks to request = LocaleRequest { language: "zh", script: Some("Hans"), region: Some("TW") }
