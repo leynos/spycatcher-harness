@@ -30,20 +30,51 @@ const CASSETTE_NAME: &str = "session.json";
 /// Argument interpolated into the rendered parse error.
 const UNKNOWN_ARGUMENT: &str = "--not-a-flag";
 
+/// One documented locale-resolution case.
+///
+/// The request and its expected catalogue travel together, so a failing table
+/// row reports both values without a three-string assertion helper.
+#[derive(Clone, Copy, Debug)]
+struct Case {
+    /// Locale tag a user could request.
+    requested: &'static str,
+    /// Shipped catalogue tag the request must select.
+    expected: &'static str,
+}
+
+/// Command-line messages whose selected catalogue these tests inspect.
+#[derive(Clone, Copy, Debug)]
+enum CliMessage {
+    /// Parse error for an unrecognized argument.
+    UnknownArgument,
+    /// `record` subcommand description rendered in help.
+    RecordAbout,
+}
+
+impl CliMessage {
+    /// Catalogue identifier `OrthoConfig` requests for this message.
+    const fn id(self) -> &'static str {
+        match self {
+            Self::UnknownArgument => "clap-error-unknown-argument",
+            Self::RecordAbout => "cli.record.about",
+        }
+    }
+}
+
 /// Parses a locale tag used as test input.
 fn locale(tag: &str) -> TestResult<LanguageIdentifier> { Ok(tag.parse()?) }
 
 /// Builds a loader the way the binary does: the requested locale's shipped
 /// catalogue first, with the source catalogue as the Fluent fallback.
-fn loader_for(requested: &str) -> TestResult<FluentLanguageLoader> {
-    let shipped = locale(resolve_catalogue(&locale(requested)?).tag())?;
+fn loader_for(requested: &LanguageIdentifier) -> TestResult<FluentLanguageLoader> {
+    let shipped = locale(resolve_catalogue(requested).tag())?;
     let loader = FluentLanguageLoader::new("spycatcher-harness", locale(SOURCE_LOCALE_TAG)?);
     loader.load_languages(&HarnessLocalizations, &[shipped])?;
     Ok(loader)
 }
 
 /// Renders the cassette-not-found error through a loader for `tag`.
-fn rendered_harness_error(tag: &str) -> TestResult<String> {
+fn rendered_harness_error(tag: &LanguageIdentifier) -> TestResult<String> {
     let error = HarnessError::CassetteNotFound {
         cassette_name: CASSETTE_NAME.to_owned(),
     };
@@ -51,10 +82,13 @@ fn rendered_harness_error(tag: &str) -> TestResult<String> {
 }
 
 /// Renders one command-line message through the localizer for `tag`.
-fn rendered_cli_message(tag: &str, id: &str) -> TestResult<Option<String>> {
+fn rendered_cli_message(
+    tag: &LanguageIdentifier,
+    message: CliMessage,
+) -> TestResult<Option<String>> {
     let mut args = LocalizationArgs::new();
     args.insert("argument", UNKNOWN_ARGUMENT.into());
-    Ok(build_cli_localizer(locale(tag)?).lookup(id, Some(&args)))
+    Ok(build_cli_localizer(tag.clone()).lookup(message.id(), Some(&args)))
 }
 
 /// Returns true when the catalogue is expected to differ from the source.
@@ -86,22 +120,34 @@ fn assert_no_findings(findings: &[String], expectation: &str) {
     );
 }
 
-/// Fails when a request resolved to a catalogue other than the expected one.
-#[track_caller]
-fn assert_resolves_to(requested: &str, actual: &str, expected: &str) {
-    assert_eq!(
-        actual, expected,
-        "{requested} should resolve to the {expected} catalogue"
-    );
-}
-
 /// Reports a harness error that lost its argument or rendered source text.
 fn check_harness_error(catalogue: &ShippedCatalogue) -> TestResult<Option<String>> {
-    let rendered = rendered_harness_error(catalogue.tag())?;
+    let tag = locale(catalogue.tag())?;
+    let rendered = rendered_harness_error(&tag)?;
     if !rendered.contains(CASSETTE_NAME) {
         return Ok(Some(format!("argument missing from {rendered:?}")));
     }
-    let is_source_text = rendered == rendered_harness_error(SOURCE_LOCALE_TAG)?;
+    let source_text = rendered_harness_error(&locale(SOURCE_LOCALE_TAG)?)?;
+    Ok((is_translation(catalogue) && rendered == source_text)
+        .then(|| format!("rendered the source text {rendered:?}")))
+}
+
+/// Reports a CLI message that is missing, lost a required argument, or
+/// rendered source text.
+fn check_cli_message(
+    catalogue: &ShippedCatalogue,
+    message: CliMessage,
+    required_argument: Option<&str>,
+) -> TestResult<Option<String>> {
+    let tag = locale(catalogue.tag())?;
+    let Some(rendered) = rendered_cli_message(&tag, message)? else {
+        return Ok(Some(format!("{} did not render", message.id())));
+    };
+    if required_argument.is_some_and(|argument| !rendered.contains(argument)) {
+        return Ok(Some(format!("argument missing from {rendered:?}")));
+    }
+    let source_text = rendered_cli_message(&locale(SOURCE_LOCALE_TAG)?, message)?;
+    let is_source_text = Some(rendered.clone()) == source_text;
     Ok((is_translation(catalogue) && is_source_text)
         .then(|| format!("rendered the source text {rendered:?}")))
 }
@@ -109,16 +155,11 @@ fn check_harness_error(catalogue: &ShippedCatalogue) -> TestResult<Option<String
 /// Reports a parse error that is missing, lost its argument, or rendered
 /// source text.
 fn check_parse_error(catalogue: &ShippedCatalogue) -> TestResult<Option<String>> {
-    let id = "clap-error-unknown-argument";
-    let Some(rendered) = rendered_cli_message(catalogue.tag(), id)? else {
-        return Ok(Some(format!("{id} did not render")));
-    };
-    if !rendered.contains(UNKNOWN_ARGUMENT) {
-        return Ok(Some(format!("argument missing from {rendered:?}")));
-    }
-    let is_source_text = Some(rendered.clone()) == rendered_cli_message(SOURCE_LOCALE_TAG, id)?;
-    Ok((is_translation(catalogue) && is_source_text)
-        .then(|| format!("rendered the source text {rendered:?}")))
+    check_cli_message(
+        catalogue,
+        CliMessage::UnknownArgument,
+        Some(UNKNOWN_ARGUMENT),
+    )
 }
 
 /// Reports a subcommand description that is missing or rendered source text.
@@ -127,13 +168,7 @@ fn check_parse_error(catalogue: &ShippedCatalogue) -> TestResult<Option<String>>
 /// covers identifier normalization for catalogues built without its embedded
 /// defaults.
 fn check_subcommand_help(catalogue: &ShippedCatalogue) -> TestResult<Option<String>> {
-    let id = "cli.record.about";
-    let Some(rendered) = rendered_cli_message(catalogue.tag(), id)? else {
-        return Ok(Some(format!("{id} did not render")));
-    };
-    let is_source_text = Some(rendered.clone()) == rendered_cli_message(SOURCE_LOCALE_TAG, id)?;
-    Ok((is_translation(catalogue) && is_source_text)
-        .then(|| format!("rendered the source text {rendered:?}")))
+    check_cli_message(catalogue, CliMessage::RecordAbout, None)
 }
 
 /// Pins the catalogue each representative request resolves to.
@@ -141,37 +176,39 @@ fn check_subcommand_help(catalogue: &ShippedCatalogue) -> TestResult<Option<Stri
 /// The translator's guide publishes this table. A case that changes here
 /// changes what users see, so update the guide with it.
 #[rstest]
-#[case::exact_language("cy", "cy")]
-#[case::exact_region("pt-BR", "pt-BR")]
-#[case::exact_script("zh-Hant", "zh-Hant")]
-#[case::region_of_single_catalogue("fr-CA", "fr")]
-#[case::unshipped_language_with_script("sr-Cyrl-RS", "en-US")]
-#[case::region_of_german("de-AT", "de")]
-#[case::bare_english("en", "en-US")]
-#[case::english_other_region("en-AU", "en-GB")]
-#[case::bare_spanish("es", "es-ES")]
-#[case::spanish_other_region("es-MX", "es-419")]
-#[case::bare_portuguese("pt", "pt-PT")]
-#[case::portuguese_other_region("pt-AO", "pt-PT")]
-#[case::bare_chinese("zh", "zh-Hans")]
-#[case::chinese_mainland("zh-CN", "zh-Hans")]
-#[case::chinese_singapore("zh-SG", "zh-Hans")]
-#[case::chinese_taiwan("zh-TW", "zh-Hant")]
-#[case::chinese_hong_kong("zh-HK", "zh-Hant")]
-#[case::chinese_script_with_region("zh-Hant-HK", "zh-Hant")]
-#[case::chinese_script_wins_over_region("zh-Hans-TW", "zh-Hans")]
-#[case::norwegian_macrolanguage("no", "nb")]
-#[case::bokmal_with_region("nb-NO", "nb")]
-#[case::nynorsk_is_not_bokmal("nn", "en-US")]
-#[case::unshipped_language("tlh", "en-US")]
-fn requests_resolve_to_the_documented_catalogue(
-    #[case] requested: &str,
-    #[case] expected: &str,
-) -> TestResult<()> {
-    let resolved = resolve_catalogue(&locale(requested)?).tag();
+#[case::exact_language(Case { requested: "cy", expected: "cy" })]
+#[case::exact_region(Case { requested: "pt-BR", expected: "pt-BR" })]
+#[case::exact_script(Case { requested: "zh-Hant", expected: "zh-Hant" })]
+#[case::region_of_single_catalogue(Case { requested: "fr-CA", expected: "fr" })]
+#[case::unshipped_language_with_script(Case { requested: "sr-Cyrl-RS", expected: "en-US" })]
+#[case::region_of_german(Case { requested: "de-AT", expected: "de" })]
+#[case::bare_english(Case { requested: "en", expected: "en-US" })]
+#[case::english_other_region(Case { requested: "en-AU", expected: "en-GB" })]
+#[case::bare_spanish(Case { requested: "es", expected: "es-ES" })]
+#[case::spanish_other_region(Case { requested: "es-MX", expected: "es-419" })]
+#[case::bare_portuguese(Case { requested: "pt", expected: "pt-PT" })]
+#[case::portuguese_other_region(Case { requested: "pt-AO", expected: "pt-PT" })]
+#[case::bare_chinese(Case { requested: "zh", expected: "zh-Hans" })]
+#[case::chinese_mainland(Case { requested: "zh-CN", expected: "zh-Hans" })]
+#[case::chinese_singapore(Case { requested: "zh-SG", expected: "zh-Hans" })]
+#[case::chinese_taiwan(Case { requested: "zh-TW", expected: "zh-Hant" })]
+#[case::chinese_hong_kong(Case { requested: "zh-HK", expected: "zh-Hant" })]
+#[case::chinese_script_with_region(Case { requested: "zh-Hant-HK", expected: "zh-Hant" })]
+#[case::chinese_script_wins_over_region(Case { requested: "zh-Hans-TW", expected: "zh-Hans" })]
+#[case::norwegian_macrolanguage(Case { requested: "no", expected: "nb" })]
+#[case::bokmal_with_region(Case { requested: "nb-NO", expected: "nb" })]
+#[case::nynorsk_is_not_bokmal(Case { requested: "nn", expected: "en-US" })]
+#[case::unshipped_language(Case { requested: "tlh", expected: "en-US" })]
+fn requests_resolve_to_the_documented_catalogue(#[case] case: Case) {
+    let requested =
+        locale(case.requested).expect("each resolution case must hold a valid locale tag");
+    let resolved = resolve_catalogue(&requested).tag();
 
-    assert_resolves_to(requested, resolved, expected);
-    Ok(())
+    assert_eq!(
+        resolved, case.expected,
+        "{} should resolve to the {} catalogue",
+        case.requested, case.expected
+    );
 }
 
 /// Proves every shipped locale resolves to its own catalogue.
