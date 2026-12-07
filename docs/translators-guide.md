@@ -388,10 +388,10 @@ Technical checks, which the test suite enforces:
       `cli-after_long_help`.
 - [ ] A non-English catalogue is not a copy of the source.
 
-The test extracts the example from the parsed `cli-after_long_help` value,
-parses it as TOML, and checks the `cmds.record` and `cmds.record.upstream`
-values. The indentation and the translated prose around the example are not
-fixed.
+The test extracts the example, including its first and last lines, from the
+parsed `cli-after_long_help` value, parses it as TOML, and checks the
+`cmds.record` and `cmds.record.upstream` values. The indentation and the
+translated prose outside the example are not fixed.
 
 Linguistic checks, which only a reviewer can make:
 

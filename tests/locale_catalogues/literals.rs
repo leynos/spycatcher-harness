@@ -89,15 +89,28 @@ fn message_shape<'a>(
 }
 
 /// Parses the merge-help configuration example as TOML and checks its shape.
+///
+/// The complete first and last lines are included, so a malformed suffix or a
+/// prefix that turns a table header into a comment is rejected.
 fn validate_config_example(message: &MessageShape) -> Result<(), String> {
     let text = message.text.as_str();
-    let start = text
+    let marker_start = text
         .find(CONFIG_EXAMPLE_START)
         .ok_or_else(|| "configuration example is missing its first table".to_owned())?;
-    let end = text
+    let before = text
+        .get(..marker_start)
+        .ok_or_else(|| "configuration example boundaries are invalid".to_owned())?;
+    let start = before.rfind('\n').map_or(0, |newline| newline + 1);
+    let marker_end = text
         .find(CONFIG_EXAMPLE_END)
         .ok_or_else(|| "configuration example is missing its last key".to_owned())?
         + CONFIG_EXAMPLE_END.len();
+    let after = text
+        .get(marker_end..)
+        .ok_or_else(|| "configuration example boundaries are invalid".to_owned())?;
+    let end = after
+        .find('\n')
+        .map_or(text.len(), |newline| marker_end + newline);
     let example = text
         .get(start..end)
         .ok_or_else(|| "configuration example boundaries are invalid".to_owned())?;
@@ -169,6 +182,12 @@ mod tests {
             "the valid example must pass"
         );
 
+        let with_prose = format!("Example:\n{EXAMPLE}\nEnvironment prefix: ...");
+        assert!(
+            validate_config_example(&shape("cli-after_long_help", &with_prose)).is_ok(),
+            "translated prose outside the example must be allowed"
+        );
+
         let suffixed = EXAMPLE.replace(
             "cassette_name = \"session_a\"",
             "cassette_name = \"session_a\"extra",
@@ -176,6 +195,21 @@ mod tests {
         assert!(
             validate_config_example(&shape("cli-after_long_help", &suffixed)).is_err(),
             "a malformed line suffix must fail"
+        );
+
+        let final_suffix = EXAMPLE.replace(
+            "api_key_env = \"OPENROUTER_API_KEY\"",
+            "api_key_env = \"OPENROUTER_API_KEY\"extra",
+        );
+        assert!(
+            validate_config_example(&shape("cli-after_long_help", &final_suffix)).is_err(),
+            "a malformed final-line suffix must fail"
+        );
+
+        let commented = EXAMPLE.replace("[cmds.record]", "# [cmds.record]");
+        assert!(
+            validate_config_example(&shape("cli-after_long_help", &commented)).is_err(),
+            "a comment prefix on the first line must fail"
         );
 
         let misplaced = "  [cmds.record]\n  [cmds.record.upstream]\n  kind = \"openrouter\"\n  base_url = \"https://openrouter.ai/api/v1\"\n  api_key_env = \"OPENROUTER_API_KEY\"\n  cassette_name = \"session_a\"";
