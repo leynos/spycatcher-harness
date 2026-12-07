@@ -82,13 +82,10 @@ fn rendered_harness_error(tag: &LanguageIdentifier) -> TestResult<String> {
 }
 
 /// Renders one command-line message through the localizer for `tag`.
-fn rendered_cli_message(
-    tag: &LanguageIdentifier,
-    message: CliMessage,
-) -> TestResult<Option<String>> {
+fn rendered_cli_message(tag: &LanguageIdentifier, message: CliMessage) -> Option<String> {
     let mut args = LocalizationArgs::new();
     args.insert("argument", UNKNOWN_ARGUMENT.into());
-    Ok(build_cli_localizer(tag.clone()).lookup(message.id(), Some(&args)))
+    build_cli_localizer(tag.clone()).lookup(message.id(), Some(&args))
 }
 
 /// Returns true when the catalogue is expected to differ from the source.
@@ -140,13 +137,13 @@ fn check_cli_message(
     required_argument: Option<&str>,
 ) -> TestResult<Option<String>> {
     let tag = locale(catalogue.tag())?;
-    let Some(rendered) = rendered_cli_message(&tag, message)? else {
+    let Some(rendered) = rendered_cli_message(&tag, message) else {
         return Ok(Some(format!("{} did not render", message.id())));
     };
     if required_argument.is_some_and(|argument| !rendered.contains(argument)) {
         return Ok(Some(format!("argument missing from {rendered:?}")));
     }
-    let source_text = rendered_cli_message(&locale(SOURCE_LOCALE_TAG)?, message)?;
+    let source_text = rendered_cli_message(&locale(SOURCE_LOCALE_TAG)?, message);
     let is_source_text = Some(rendered.clone()) == source_text;
     Ok((is_translation(catalogue) && is_source_text)
         .then(|| format!("rendered the source text {rendered:?}")))
