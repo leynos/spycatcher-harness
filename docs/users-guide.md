@@ -434,11 +434,12 @@ layering under `cmds.record.upstream`.
 
 `--locale` selects the preferred BCP 47 language identifier for localized
 application messages. `--fallback-locale` selects the deterministic fallback
-locale and defaults to `en-US`. The requested locale is resolved first: an
-unshipped request resolves to `en-US`, so the fallback is consulted only for
-messages that the resolved requested catalogue lacks. Set `--locale` to the
-fallback when it must be the primary catalogue. Invalid language identifiers
-fail startup before the harness begins serving.
+locale and defaults to `en-US`. The requested locale is resolved first: a
+request with no matching catalogue resolves to `en-US`, so the fallback is
+consulted only for messages that the resolved requested catalogue lacks. A
+regional request such as `fr-CA` resolves to `fr`, not `en-US`. Set `--locale`
+to the fallback when it must be the primary catalogue. Invalid language
+identifiers fail startup before the harness begins serving.
 
 ### Localized CLI help, version, and parse errors
 

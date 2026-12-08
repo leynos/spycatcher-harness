@@ -124,11 +124,11 @@ of failing. A `fallback_locale` that names such a locale therefore loads
 `en-US`; an identifier that does not parse still fails startup.
 
 The requested locale's resolved catalogue is the primary. The configured
-fallback supplies only messages the primary lacks, so an unshipped request
-resolves to `en-US` before the fallback is considered. This differs from the
-pre-0.2.0 selector, which skipped an unshipped request and selected the
-fallback; name the desired catalogue as the requested locale when it must
-render.
+fallback supplies only messages the primary lacks, so a request with no
+matching catalogue resolves to `en-US` before the fallback is considered. This
+differs from the pre-0.2.0 selector, which skipped a request with no matching
+catalogue and selected the fallback; name the desired catalogue as the
+requested locale when it must render.
 
 The library exposes `spycatcher_harness::i18n::shipped_catalogues()` and
 `resolve_catalogue` for applications that offer or validate a locale choice.
@@ -140,12 +140,12 @@ describes the operator-facing behaviour.
 
 ## What does not need to change
 
-CLI flags, subcommand names, cassette formats, and generated output are
-unchanged. Localization is covered in
-[Localization behaviour](#3-localization-behaviour). Layer precedence remains
-CLI over environment over configuration files over defaults, and `extends`
-chains of 64 or fewer files still merge ancestor values. The OrthoConfig
-facade's default features are unchanged.
+CLI flags, subcommand names, and cassette formats are unchanged. Generated
+output is unchanged except for localized CLI help and parse-error text;
+localization is covered in [Localization behaviour](#3-localization-behaviour).
+Layer precedence remains CLI over environment over configuration files over
+defaults, and `extends` chains of 64 or fewer files still merge ancestor
+values. The OrthoConfig facade's default features are unchanged.
 
 ## Migration checklist
 

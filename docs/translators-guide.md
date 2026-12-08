@@ -129,7 +129,7 @@ resolve a locale the same way;
 [ADR 0003](adrs/adr-0003-resolve-locales-to-shipped-catalogues-with-per-language-rules.md)
 records the decision. `tests/locale_selection.rs` pins a case for each rule.
 
-A locale with no shipped catalogue is not an error: it resolves to `en-US`.
+A request with no matching catalogue is not an error: it resolves to `en-US`.
 Nynorsk (`nn`) is such a locale; it does not fall back to Bokmål.
 
 **Per-message fallback.** The harness error loader holds the catalogue resolved
@@ -142,9 +142,9 @@ renders as stock `clap` text. Because the catalogue tests require every shipped
 catalogue to carry the full message set, per-message fallback is a safety net,
 not a translation strategy.
 
-The requested locale is resolved before the fallback. An unshipped request
-therefore resolves to `en-US`, and the configured fallback is consulted only
-for messages `en-US` lacks. This precedence is recorded in
+The requested locale is resolved before the fallback. A request with no
+matching catalogue therefore resolves to `en-US`, and the configured fallback
+is consulted only for messages `en-US` lacks. This precedence is recorded in
 [ADR 0003](adrs/adr-0003-resolve-locales-to-shipped-catalogues-with-per-language-rules.md);
 name the desired locale as the requested locale when it must render.
 
@@ -436,11 +436,11 @@ check for translated catalogues.
 - **Binary** (`tests/binary_localization_e2e.rs`): the compiled binary prints
   translated help and parse errors when `SPYCATCHER_HARNESS_LOCALE` names a
   shipped locale or a region of one, renders a translated harness error for a
-  non-English `--locale`, falls back to `en-US` help for an unshipped or unset
-  locale, and keeps help on the environment-driven early locale even when
-  `--locale` names another catalogue. The unit tests in
-  `src/bin/spycatcher_harness.rs` cover the same resolution for the startup
-  language loader.
+  non-English `--locale`, falls back to `en-US` help for a locale with no
+  matching catalogue or an unset locale, and keeps help on the
+  environment-driven early locale even when `--locale` names another catalogue.
+  The unit tests in `src/bin/spycatcher_harness.rs` cover the same resolution
+  for the startup language loader.
 - **Library rendering** (`src/i18n/tests.rs`): each harness error renders from
   the `en-US` catalogue with Fluent's isolation marks intact, and an unloaded
   loader falls back to the untranslated text.
