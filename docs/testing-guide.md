@@ -11,6 +11,9 @@ the Spycatcher harness.
   request logs use paths rather than full URIs containing query secrets.
 - `proptest` covers invariants in modules such as `cassette::diff`, including
   deterministic output, empty self-diffs, and key-order independence.
+- `fluent-syntax` parses the shipped Fluent catalogues in
+  `tests/locale_catalogues/shape.rs`, keeping the catalogue contract checks
+  independent of the localization loaders under test.
 - `rstest` provides parameterized test cases and fixtures.
 - `rstest-bdd` connects Gherkin feature files to Rust step definitions.
 - `uuid` creates unique cassette names for parallel integration tests.

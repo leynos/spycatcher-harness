@@ -597,7 +597,11 @@ guidance in `docs/ortho-config-users-guide.md`.
 Library responsibilities:
 
 - Embed library-owned Fluent Translation List (FTL) resources under `i18n/`.
-  The initial library asset path is `i18n/en-US/spycatcher-harness.ftl`.
+  The initial library asset path is `i18n/en-US/spycatcher-harness.ftl`, the
+  source catalogue; translated catalogues sit beside it as
+  `i18n/<tag>/spycatcher-harness.ftl`, and `src/i18n/catalogues.rs` registers
+  the shipped tags. The [translator's guide](translators-guide.md) owns the
+  list of locales and the selection behaviour.
 - Expose localized rendering APIs that accept an application-provided
   `FluentLanguageLoader` via dependency injection. The initial public surface is
   `HarnessLocalizations` plus
@@ -613,7 +617,12 @@ Application responsibilities:
 
 - Act as the single authority for locale negotiation and fallback policy.
 - Build a best-effort CLI localizer before parsing so help, version, and parse
-  errors can be localized.
+  errors can be localized. The localizer renders the shipped catalogue that
+  `i18n::resolve_catalogue` selects for the early locale; the startup language
+  loader resolves its requested and fallback locales through the same function,
+  so regional and script variants are never treated as interchangeable.
+  [ADR 0003](adrs/adr-0003-resolve-locales-to-shipped-catalogues-with-per-language-rules.md)
+  records the rules.
 - Build one authoritative library language loader after layered CLI
   configuration has been merged.
 - Inject the configured loader into any library helper that renders localized

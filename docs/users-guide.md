@@ -15,8 +15,13 @@ Verify is currently a CLI-only command for cassette and configuration checks.
 >
 > **Upcoming 0.2.0 changes:** the configuration loader now rejects a key
 > supplied both as a scalar and as a nested object, and `extends` chains longer
-> than 64 files. See the
-> [v0.2.0 migration guide](v0-2-0-migration-guide.md) before upgrading.
+> than 64 files. CLI help and harness errors now render from the shipped
+> catalogue for the requested locale; a related regional catalogue is used
+> when one exists, and a locale with no matching catalogue uses `en-US`. A
+> fallback locale with no matching catalogue now loads `en-US` instead of
+> failing startup. See the
+> [v0.2.0 migration guide](v0-2-0-migration-guide.md#3-localization-behaviour)
+> before upgrading.
 
 ## Library API
 
@@ -120,6 +125,15 @@ CLI locale selection and localized `clap` help remain separate
 application-level responsibilities. The `spycatcher-harness` binary builds one
 language loader at startup from its layered localization configuration and uses
 the embedded English catalogue as the default fallback.
+
+The library ships a catalogue for each locale listed in the
+[translator's guide](translators-guide.md#shipped-locales).
+`spycatcher_harness::i18n::shipped_catalogues()` returns the same list at run
+time, so an application can offer or validate a locale choice without reading
+the embedded directory itself, and
+`spycatcher_harness::i18n::resolve_catalogue` maps a requested locale to the
+catalogue the harness ships for it. Every catalogue other than `en-US` is a
+first-draft translation awaiting native-speaker review.
 
 #### Security considerations
 
@@ -420,16 +434,28 @@ layering under `cmds.record.upstream`.
 
 `--locale` selects the preferred BCP 47 language identifier for localized
 application messages. `--fallback-locale` selects the deterministic fallback
-locale and defaults to `en-US`. Invalid language identifiers fail startup
-before the harness begins serving.
+locale and defaults to `en-US`. The requested locale is resolved first: a
+request with no matching catalogue resolves to `en-US`, so the fallback is
+consulted only for messages that the resolved requested catalogue lacks. A
+regional request such as `fr-CA` resolves to `fr`, not `en-US`. Set `--locale`
+to the fallback when it must be the primary catalogue. Invalid language
+identifiers fail startup before the harness begins serving.
 
 ### Localized CLI help, version, and parse errors
 
 The binary renders `clap` help, version, and parse-error text through
-OrthoConfig's `Localizer` abstraction. The bundled en-US Fluent catalogue in
-`i18n/en-US/spycatcher-harness.ftl` contains the `cli-*` help strings,
+OrthoConfig's `Localizer` abstraction. Each bundled Fluent catalogue,
+`i18n/<tag>/spycatcher-harness.ftl`, contains the `cli-*` help strings,
 `cli-version`, and the `clap-error-*` parse-error strings used by the
-command-line interface.
+command-line interface. The binary renders them from the shipped catalogue for
+the early locale: `SPYCATCHER_HARNESS_LOCALE=cy` prints Welsh help, a regional
+request such as `fr-CA` uses the `fr` catalogue, `zh-TW` uses the Traditional
+Chinese catalogue, and a locale with no matching catalogue uses `en-US`.
+Harness error messages resolve `--locale` and `--fallback-locale` the same way,
+so neither setting needs to name a shipped tag exactly. The
+[translator's guide](translators-guide.md#fallback-behaviour) lists the shipped
+locales and the selection rules. Headings and prefixes that `clap` prints
+itself, such as `Usage:`, `Commands:`, and `error:`, are not translated.
 
 CLI parsing happens before subcommand configuration has been fully merged, so
 help, version, and parse errors use a best-effort early locale. The binary

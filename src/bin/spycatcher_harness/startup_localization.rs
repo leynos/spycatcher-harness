@@ -1,10 +1,14 @@
 //! Configured startup locale planning and embedded Fluent catalogue loading.
 //!
 //! Configured fallback validation precedes primary validation, while the resulting
-//! selection plan tries the primary locale before its fallback.
+//! selection plan tries the primary locale before its fallback. Each planned
+//! locale is resolved to the catalogue the harness ships for it before loading.
 
-use i18n_embed::{fluent::FluentLanguageLoader, unic_langid::LanguageIdentifier};
-use spycatcher_harness::{config::LocalizationConfig, i18n::HarnessLocalizations};
+use i18n_embed::{LanguageLoader, fluent::FluentLanguageLoader, unic_langid::LanguageIdentifier};
+use spycatcher_harness::{
+    config::LocalizationConfig,
+    i18n::{HarnessLocalizations, resolve_catalogue},
+};
 use thiserror::Error;
 
 /// Errors returned while preparing startup localization.
@@ -60,22 +64,49 @@ fn log_selected_locale_plan(locale_plan: &[LanguageIdentifier]) {
     tracing::debug!(target: "spycatcher_harness", ?locale_plan, "selected startup locale plan");
 }
 
-/// Loads embedded localizations with the plan's final entry as Fluent fallback.
-/// For example, `[en-GB, en-US]` uses `en-US` as fallback and selects both in order.
+/// Loads the shipped catalogues for the plan, with the final entry as the
+/// Fluent fallback.
+///
+/// Each planned locale is first resolved to the catalogue the harness ships
+/// for it, so `[fr-CA, en-GB]` loads `fr` with `en-GB` as fallback, and a
+/// locale with no matching catalogue loads the `en-US` source catalogue
+/// instead of failing startup.
 ///
 /// # Errors
 /// Returns `EmptyLocalePlan` for an empty plan or an embedded catalogue failure.
 fn load_selected_catalogue(
     locale_plan: &[LanguageIdentifier],
 ) -> Result<FluentLanguageLoader, StartupLocalizationError> {
-    let fallback_locale = locale_plan
+    let shipped_plan = resolve_shipped_plan(locale_plan)?;
+    tracing::debug!(target: "spycatcher_harness", ?shipped_plan, "resolved shipped catalogue plan");
+    let fallback_locale = shipped_plan
         .last()
         .cloned()
         .ok_or(StartupLocalizationError::EmptyLocalePlan)?;
     let loader = FluentLanguageLoader::new("spycatcher-harness", fallback_locale);
-    i18n_embed::select(&loader, &HarnessLocalizations, locale_plan)?;
+    loader.load_languages(&HarnessLocalizations, &shipped_plan)?;
     tracing::info!(target: "spycatcher_harness", "constructed startup language loader");
     Ok(loader)
+}
+
+/// Maps each planned locale to its shipped catalogue's tag, keeping the
+/// first occurrence when two planned locales share a catalogue.
+///
+/// For example, `[en-AU, en-GB]` resolves to `[en-GB]`.
+///
+/// # Errors
+/// Returns `InvalidLocale` if a registered catalogue tag fails to parse.
+fn resolve_shipped_plan(
+    locale_plan: &[LanguageIdentifier],
+) -> Result<Vec<LanguageIdentifier>, StartupLocalizationError> {
+    let mut shipped_plan = Vec::with_capacity(locale_plan.len());
+    for requested in locale_plan {
+        let shipped = parse_language_identifier("catalogue", resolve_catalogue(requested).tag())?;
+        if !shipped_plan.contains(&shipped) {
+            shipped_plan.push(shipped);
+        }
+    }
+    Ok(shipped_plan)
 }
 
 /// Produces an ordered list of [`LanguageIdentifier`]s to attempt during

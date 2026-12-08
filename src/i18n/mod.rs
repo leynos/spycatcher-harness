@@ -13,6 +13,12 @@ use rust_embed::RustEmbed;
 
 use crate::HarnessError;
 
+mod catalogues;
+mod resolution;
+
+pub use catalogues::{SOURCE_LOCALE_TAG, ShippedCatalogue, shipped_catalogues, source_catalogue};
+pub use resolution::resolve_catalogue;
+
 /// Fluent message ID for configuration errors with a `message` argument.
 const INVALID_CONFIG: &str = "harness-error-invalid-config";
 /// Fluent message ID for a missing cassette with a `cassette_name` argument.
@@ -162,5 +168,4 @@ fn harness_error_message(error: &HarnessError) -> (&'static str, HashMap<&'stati
 }
 
 #[cfg(test)]
-#[path = "i18n_tests.rs"]
 mod tests;

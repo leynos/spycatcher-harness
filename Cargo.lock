@@ -2713,6 +2713,7 @@ dependencies = [
  "cap-std 3.4.5",
  "clap",
  "eyre",
+ "fluent-syntax",
  "futures-util",
  "i18n-embed",
  "insta",

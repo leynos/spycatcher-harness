@@ -11,6 +11,9 @@ use spycatcher_harness::cli::localizer::DISABLE_LOCALIZATION_ENV;
 
 use super::coverage_profile;
 
+/// Primary early-locale variable read before the command line is parsed.
+pub(crate) const PRIMARY_LOCALE_ENV: &str = "SPYCATCHER_HARNESS_LOCALE";
+
 /// Captured streams and exit status from one isolated help subprocess.
 pub(crate) struct DiagnosticHelpOutput {
     /// Exit status used to prove diagnostics do not turn help into an error.
@@ -43,7 +46,7 @@ pub(crate) fn diagnostic_help(
         .arg("--help");
     for (key, value) in [
         (DISABLE_LOCALIZATION_ENV, disable_localization),
-        ("SPYCATCHER_HARNESS_LOCALE", primary_locale),
+        (PRIMARY_LOCALE_ENV, primary_locale),
         ("SPYCATCHER_HARNESS_FALLBACK_LOCALE", fallback_locale),
     ] {
         if let Some(configured_value) = value {
@@ -254,5 +257,60 @@ pub(crate) fn assert_default_locale_fallback_help(
     assert!(
         !output.stderr.contains('\u{1b}'),
         "captured diagnostics must not contain ANSI escapes",
+    );
+}
+
+/// Checks that translated help came from a translated catalogue and not from
+/// the source.
+///
+/// `translated` and `source` are the same message rendered from the expected
+/// catalogue and from the source catalogue.
+#[track_caller]
+pub(crate) fn assert_translated_help(
+    output: &DiagnosticHelpOutput,
+    requested: &str,
+    translated: &str,
+    source: &str,
+) {
+    assert_translated_help_exit(output);
+    assert_translated_help_text(output, requested, translated, source);
+}
+
+/// A translated help run must exit zero and stay quiet on stderr.
+#[track_caller]
+fn assert_translated_help_exit(output: &DiagnosticHelpOutput) {
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "translated help must exit zero"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "a shipped locale must not produce diagnostics: {}",
+        output.stderr
+    );
+}
+
+/// Help must render the translated message and omit the source text.
+#[track_caller]
+fn assert_translated_help_text(
+    output: &DiagnosticHelpOutput,
+    requested: &str,
+    translated: &str,
+    source: &str,
+) {
+    assert_ne!(
+        translated, source,
+        "the catalogue for {requested} must translate the message"
+    );
+    assert!(
+        output.stdout.contains(translated),
+        "help for {requested} must use its catalogue: {}",
+        output.stdout
+    );
+    assert!(
+        !output.stdout.contains(source),
+        "help for {requested} must not fall back to the source text: {}",
+        output.stdout
     );
 }

@@ -66,6 +66,7 @@ async fn run_harness(
 mod tests {
     //! Tests for binary-owned startup localization.
 
+    use i18n_embed::LanguageLoader as _;
     use proptest::prelude::*;
     use rstest::rstest;
     use spycatcher_harness::{HarnessError, i18n::localize_harness_error};
@@ -229,6 +230,35 @@ mod tests {
         assert_eq!(
             rendered,
             "invalid configuration: \u{2068}missing upstream\u{2069}"
+        );
+    }
+
+    /// Proves planned locales load the catalogues the harness ships for them,
+    /// that a locale with no matching catalogue does not fail startup, and
+    /// that an unmatched requested locale takes the source catalogue before
+    /// the fallback.
+    #[rstest]
+    #[case::regional_request(Some("zh-TW"), "en-US", "zh-Hant")]
+    #[case::unshipped_fallback(Some("fr-CA"), "tlh", "fr")]
+    #[case::unmatched_requested_precedes_fallback(Some("tlh"), "fr", "en-US")]
+    #[case::unshipped_everything(None, "tlh", "en-US")]
+    #[case::regional_fallback_only(None, "es-MX", "es-419")]
+    fn build_language_loader_resolves_shipped_catalogues(
+        #[case] locale: Option<&str>,
+        #[case] fallback_locale: &str,
+        #[case] expected_language: &str,
+    ) {
+        let localization = LocalizationConfig {
+            locale: locale.map(String::from),
+            fallback_locale: String::from(fallback_locale),
+        };
+
+        let loader = build_language_loader(&localization).expect("loader should build");
+
+        assert_eq!(
+            loader.current_language().to_string(),
+            expected_language,
+            "the loader should render {expected_language} first"
         );
     }
 

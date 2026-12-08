@@ -7,7 +7,9 @@
 use std::sync::Arc;
 
 use i18n_embed::unic_langid::{LanguageIdentifier, langid};
-use ortho_config::{FluentLocalizer, Localizer, NoOpLocalizer};
+use ortho_config::{FluentLocalizer, FluentLocalizerError, Localizer, NoOpLocalizer};
+
+use crate::i18n::resolve_catalogue;
 
 /// Environment variable that forces stock `clap` output for diagnostics.
 pub const DISABLE_LOCALIZATION_ENV: &str = "SPYCATCHER_HARNESS_DISABLE_LOCALIZATION";
@@ -41,10 +43,11 @@ const FALLBACK_LOCALE_SETTING: LocaleEnvSetting = LocaleEnvSetting {
     invalid_value_warning: "invalid fallback early CLI locale; using en-US",
 };
 
-/// Embedded Fluent messages used to localize early CLI output.
-const CLI_FTL: &str = include_str!("../../i18n/en-US/spycatcher-harness.ftl");
-
-/// Constructs a CLI localizer from the embedded Fluent catalogue.
+/// Constructs a CLI localizer from the shipped catalogue for `locale`.
+///
+/// The catalogue is chosen by [`resolve_catalogue`], so a regional request
+/// such as `fr-CA` renders the `fr` catalogue and a locale the harness does
+/// not ship renders the `en-US` source catalogue.
 ///
 /// # Examples
 ///
@@ -57,10 +60,17 @@ const CLI_FTL: &str = include_str!("../../i18n/en-US/spycatcher-harness.ftl");
 /// ```
 #[must_use]
 pub fn build_cli_localizer(locale: LanguageIdentifier) -> Arc<dyn Localizer> {
-    build_cli_localizer_from_resources(locale, [CLI_FTL])
+    let catalogue = resolve_catalogue(&locale);
+    tracing::debug!(requested = %locale, catalogue = catalogue.tag(), "selected CLI catalogue");
+    let catalogue_locale = catalogue.tag().parse().unwrap_or(locale);
+    build_cli_localizer_from_resources(catalogue_locale, [catalogue.source()])
 }
 
 /// Constructs a CLI localizer from caller-supplied Fluent resources.
+///
+/// `OrthoConfig` embeds its own default copy for only some languages. For any
+/// other locale the localizer is built from the supplied resources alone, so
+/// a complete consumer catalogue still localizes the command line.
 ///
 /// # Examples
 ///
@@ -75,15 +85,37 @@ pub fn build_cli_localizer_from_resources(
     locale: LanguageIdentifier,
     resources: impl IntoIterator<Item = &'static str>,
 ) -> Arc<dyn Localizer> {
-    match FluentLocalizer::builder(locale)
-        .with_consumer_resources(resources)
-        .try_build()
-    {
+    let consumer_resources: Vec<&'static str> = resources.into_iter().collect();
+    match try_build_fluent_localizer(locale, &consumer_resources) {
         Ok(localizer) => Arc::new(localizer),
         Err(error) => {
             tracing::warn!(?error, "falling back to NoOpLocalizer for CLI localization");
             Arc::new(NoOpLocalizer::new())
         }
+    }
+}
+
+/// Builds a Fluent localizer, dropping `OrthoConfig`'s embedded defaults when
+/// it ships none for `locale`.
+///
+/// For example, `cy` has no embedded defaults, so the Welsh localizer is
+/// built from the consumer resources only instead of failing as unsupported.
+///
+/// # Errors
+///
+/// Returns the parser or registration failure for the supplied resources.
+fn try_build_fluent_localizer(
+    locale: LanguageIdentifier,
+    resources: &[&'static str],
+) -> Result<FluentLocalizer, FluentLocalizerError> {
+    let builder = |builder_locale: LanguageIdentifier| {
+        FluentLocalizer::builder(builder_locale).with_consumer_resources(resources.iter().copied())
+    };
+    match builder(locale.clone()).try_build() {
+        Err(FluentLocalizerError::UnsupportedLocale { .. }) => {
+            builder(locale).disable_defaults().try_build()
+        }
+        result => result,
     }
 }
 
