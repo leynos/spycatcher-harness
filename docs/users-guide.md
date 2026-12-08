@@ -18,8 +18,8 @@ Verify is currently a CLI-only command for cassette and configuration checks.
 > than 64 files. CLI help and harness errors now render from the shipped
 > catalogue for the requested locale; a related regional catalogue is used
 > when one exists, and a locale with no matching catalogue uses `en-US`. A
-> fallback locale with no catalogue now loads `en-US` instead of failing
-> startup. See the
+> fallback locale with no matching catalogue now loads `en-US` instead of
+> failing startup. See the
 > [v0.2.0 migration guide](v0-2-0-migration-guide.md#3-localization-behaviour)
 > before upgrading.
 
@@ -450,9 +450,9 @@ OrthoConfig's `Localizer` abstraction. Each bundled Fluent catalogue,
 command-line interface. The binary renders them from the shipped catalogue for
 the early locale: `SPYCATCHER_HARNESS_LOCALE=cy` prints Welsh help, a regional
 request such as `fr-CA` uses the `fr` catalogue, `zh-TW` uses the Traditional
-Chinese catalogue, and a locale with no shipped catalogue uses `en-US`. Harness
-error messages resolve `--locale` and `--fallback-locale` the same way, so
-neither setting needs to name a shipped tag exactly. The
+Chinese catalogue, and a locale with no matching catalogue uses `en-US`.
+Harness error messages resolve `--locale` and `--fallback-locale` the same way,
+so neither setting needs to name a shipped tag exactly. The
 [translator's guide](translators-guide.md#fallback-behaviour) lists the shipped
 locales and the selection rules. Headings and prefixes that `clap` prints
 itself, such as `Usage:`, `Commands:`, and `error:`, are not translated.

@@ -69,8 +69,8 @@ fn log_selected_locale_plan(locale_plan: &[LanguageIdentifier]) {
 ///
 /// Each planned locale is first resolved to the catalogue the harness ships
 /// for it, so `[fr-CA, en-GB]` loads `fr` with `en-GB` as fallback, and a
-/// locale with no catalogue loads the `en-US` source catalogue instead of
-/// failing startup.
+/// locale with no matching catalogue loads the `en-US` source catalogue
+/// instead of failing startup.
 ///
 /// # Errors
 /// Returns `EmptyLocalePlan` for an empty plan or an embedded catalogue failure.
