@@ -901,8 +901,10 @@ revisit, when the suite is re-measured under both backends.
 ## Formal verification
 
 Verus proofs live under `verus/` and stay outside the Cargo workspace: Verus
-compiles its own files, so `cargo`, Clippy, and Whitaker never see them. Run
-the proofs with:
+compiles its own files, so `cargo`, Clippy, and Whitaker never see them.
+[ADR 0004](adrs/adr-0004-adopt-verus-through-rust-prover-tools.md) records why
+the prover comes from the estate toolchain and why proof runs stay outside the
+commit gates; this section covers the mechanics. Run the proofs with:
 
 ```sh
 make install-verus   # once per machine: installs the pinned Verus release
@@ -922,8 +924,10 @@ revision is pinned once, in `PROVER_TOOLS_SOURCE` in the `Makefile`, and that
 literal is the only `rust-prover-tools` revision the repository names. Proof
 files are selected by `VERUS_FLAGS`, which names `verus/smoke/main.rs` until
 the SSE frame kernel's proof lands with roadmap item `2.1.3`. The smoke proof
-is deliberately trivial, so a failure points at the installation or the
-invocation instead of at a proof.
+is deliberately trivial, so a failure points at the prover toolchain — the
+installation, the invocation, the pinned release, or the solver — instead of at
+a proof of ours. It is a diagnostic signal rather than a conclusive
+localization, and it establishes nothing about this repository's code.
 
 `prover-tools verus run` reads the Rust toolchain the Verus release reports and
 installs it with `rustup` when it is missing. That toolchain is separate from
