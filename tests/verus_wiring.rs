@@ -22,6 +22,11 @@ use std::error::Error;
 use cap_std::{ambient_authority, fs::Dir};
 use rstest::rstest;
 
+#[path = "verus_wiring/reader.rs"]
+mod reader;
+
+use reader::{Makefile, WATCHED_PATHS, Workflow};
+
 /// The result of a read, which the tests unwrap.
 type Read<T> = Result<T, Box<dyn Error>>;
 
@@ -31,157 +36,141 @@ fn read(path: &str) -> Read<String> {
     Ok(root.read_to_string(path)?)
 }
 
-/// The repository-relative paths the workflow must watch: the proof files, the
-/// release pins, the Makefile that runs them, and the workflow itself.
-const WATCHED_PATHS: [&str; 4] = [
-    "'verus/**'",
-    "'tools/verus/**'",
-    "'Makefile'",
-    "'.github/workflows/proofs.yml'",
-];
-
-/// Returns the text of a Make variable's default assignment, if it has one.
-///
-/// Both the lazy `?=` and the plain `=` forms are read, because either leaves the
-/// value as written. A `:=` assignment still yields the same text for these
-/// variables, so it is accepted too. Backslash continuations are joined, because
-/// this repository wraps long values across lines and the wrapped part is as
-/// much evidence as the first line.
-fn make_variable(makefile: &str, name: &str) -> Option<String> {
-    let mut lines = makefile.lines().skip_while(|line| {
-        !line
-            .strip_prefix(name)
-            .is_some_and(|rest| rest.starts_with([' ', '\t']))
-    });
-    let first = lines.next()?;
-    let assigned = first.strip_prefix(name)?.trim_start();
-    let mut value = assigned
-        .strip_prefix("?=")
-        .or_else(|| assigned.strip_prefix(":="))
-        .or_else(|| assigned.strip_prefix('='))?
-        .trim()
-        .to_owned();
-    let mut continues = value.ends_with('\\');
-    while continues {
-        let next = lines.next()?.trim();
-        value.truncate(value.len() - 1);
-        value = value.trim_end().to_owned();
-        continues = next.ends_with('\\');
-        let part = next.strip_suffix('\\').unwrap_or(next).trim_end();
-        value.push(' ');
-        value.push_str(part);
-    }
-    Some(value)
+/// The two files the wiring contract reads.
+struct Wiring {
+    /// The parsed `Makefile`.
+    makefile: Makefile,
+    /// The parsed `workflow`.
+    workflow: Workflow,
 }
 
-/// Returns every recipe line of a Make target, across all of its definitions.
-///
-/// A target may be defined more than once; Make runs each definition's recipe in
-/// turn, so every definition is evidence and none may be skipped.
-fn make_recipe<'a>(makefile: &'a str, target: &str) -> Vec<&'a str> {
-    let head = format!("{target}:");
-    let mut recipe = Vec::new();
-    let mut lines = makefile.lines().peekable();
-    while let Some(line) = lines.next() {
-        if line.starts_with(&head) {
-            recipe.extend(lines.by_ref().take_while(|next| next.starts_with('\t')));
+impl Wiring {
+    /// Reads both files from the repository.
+    fn read() -> Read<Self> {
+        Ok(Self::new(
+            read("Makefile")?,
+            read(".github/workflows/proofs.yml")?,
+        ))
+    }
+
+    /// Wraps the two file texts.
+    fn new(makefile: String, workflow: String) -> Self {
+        Self {
+            makefile: Makefile::new(makefile),
+            workflow: Workflow::new(workflow),
         }
     }
-    recipe
 }
 
-/// Returns the `paths:` entries of one trigger of a workflow.
-///
-/// The reader is deliberately narrow: it reads the run of `- '...'` items that
-/// follows a `paths:` key inside the named top-level trigger, which is the only
-/// form this repository uses for a filter.
-fn path_filters<'a>(workflow: &'a str, trigger: &str) -> Vec<&'a str> {
-    let head = format!("{trigger}:");
-    let mut filters = Vec::new();
-    let mut in_trigger = false;
-    let mut in_paths = false;
-    for line in workflow.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let is_top_level = line.len() - line.trim_start().len() == 2;
-        if is_top_level {
-            in_trigger = trimmed == head;
-            in_paths = false;
-            continue;
-        }
-        if !in_trigger {
-            continue;
-        }
-        if trimmed == "paths:" {
-            in_paths = true;
-        } else if in_paths {
-            match trimmed.strip_prefix("- ") {
-                Some(entry) => filters.push(entry.trim()),
-                None => in_paths = false,
-            }
-        }
-    }
-    filters
-}
+/// The result of one property check: `Ok` when it holds, otherwise the message
+/// naming the defect.
+type Verdict = Result<(), String>;
 
-/// Returns why the proof wiring is broken, or `None` when it holds.
-///
-/// This is the one validator behind both the real files and every fixture, so a
-/// fixture that fails it is a fixture the real check would fail.
-fn wiring_problem(makefile: &str, workflow: &str) -> Option<String> {
-    let Some(source) = make_variable(makefile, "PROVER_TOOLS_SOURCE") else {
-        return Some("the Makefile never sets PROVER_TOOLS_SOURCE".to_owned());
-    };
-    if !(source.starts_with("git+") && source.contains("rust-prover-tools@")) {
-        return Some(format!(
+/// The failure message for a property that simply did not hold.
+fn broken(message: &str) -> Verdict { Err(message.to_owned()) }
+
+/// Requires the tool to be pinned to a revision of `rust-prover-tools`.
+fn tool_is_pinned(wiring: &Wiring) -> Verdict {
+    match wiring.makefile.variable("PROVER_TOOLS_SOURCE") {
+        Some(source) if source.starts_with("git+") && source.contains("rust-prover-tools@") => {
+            Ok(())
+        }
+        Some(source) => Err(format!(
             "PROVER_TOOLS_SOURCE is not a pinned tool: {source}"
-        ));
+        )),
+        None => broken("the Makefile never sets PROVER_TOOLS_SOURCE"),
     }
-    let Some(flags) = make_variable(makefile, "VERUS_FLAGS") else {
-        return Some("the Makefile never sets VERUS_FLAGS".to_owned());
-    };
-    if !(flags.contains("--proof-file") && flags.contains("verus/")) {
-        return Some(format!(
+}
+
+/// Requires `VERUS_FLAGS` to select a proof file under `verus/`.
+fn flags_name_a_proof(wiring: &Wiring) -> Verdict {
+    match wiring.makefile.variable("VERUS_FLAGS") {
+        Some(flags) if flags.contains("--proof-file") && flags.contains("verus/") => Ok(()),
+        Some(flags) => Err(format!(
             "VERUS_FLAGS names no proof file under verus/: {flags}"
-        ));
+        )),
+        None => broken("the Makefile never sets VERUS_FLAGS"),
     }
-    // The CLI name lives in `PROVER_TOOLS`, not in the recipe line, so the two
-    // are checked apart: the variable must name the prover-tools CLI, and the
-    // target's recipe must run `verus run` with `VERUS_FLAGS`.
-    let invokes_cli =
-        make_variable(makefile, "PROVER_TOOLS").is_some_and(|value| value.contains("prover-tools"));
-    if !invokes_cli {
-        return Some("the Makefile never invokes the prover-tools CLI".to_owned());
+}
+
+/// Requires the `PROVER_TOOLS` variable to invoke the `prover-tools` CLI.
+///
+/// The CLI name lives in that variable, not in the recipe line, so it is checked
+/// apart from the target that uses it.
+fn cli_is_invoked(wiring: &Wiring) -> Verdict {
+    match wiring.makefile.variable("PROVER_TOOLS") {
+        Some(value) if value.contains("prover-tools") => Ok(()),
+        _ => broken("the Makefile never invokes the prover-tools CLI"),
     }
-    let runs_proof = make_recipe(makefile, "verus")
+}
+
+/// Requires the `verus` target to run the proof with its flags.
+fn target_runs_the_proof(wiring: &Wiring) -> Verdict {
+    let runs = wiring
+        .makefile
+        .recipe("verus")
         .into_iter()
         .any(|line| line.contains("verus run") && line.contains("VERUS_FLAGS"));
-    if !runs_proof {
-        return Some("the `verus` target does not run `verus run` with VERUS_FLAGS".to_owned());
+    if runs {
+        Ok(())
+    } else {
+        broken("the `verus` target does not run `verus run` with VERUS_FLAGS")
     }
-    if !workflow.contains("make verus") {
-        return Some("the Proofs workflow never runs `make verus`".to_owned());
+}
+
+/// Requires the workflow to run `make verus`.
+fn workflow_runs_the_target(wiring: &Wiring) -> Verdict {
+    if wiring.workflow.mentions("make verus") {
+        Ok(())
+    } else {
+        broken("the Proofs workflow never runs `make verus`")
     }
-    if !workflow.contains("install-prover-tools@") {
-        return Some("the Proofs workflow installs no pinned prover".to_owned());
+}
+
+/// Requires the workflow to install the prover through the pinned shared action.
+fn workflow_installs_the_prover(wiring: &Wiring) -> Verdict {
+    if wiring.workflow.mentions("install-prover-tools@") {
+        Ok(())
+    } else {
+        broken("the Proofs workflow installs no pinned prover")
     }
+}
+
+/// Requires both triggers to watch every path whose change needs a proof run.
+fn triggers_watch_the_proof(wiring: &Wiring) -> Verdict {
     for trigger in ["pull_request", "push"] {
-        let filters = path_filters(workflow, trigger);
+        let filters = wiring.workflow.paths(trigger);
         if filters.is_empty() {
-            return Some(format!(
-                "the Proofs workflow has no `{trigger}` path filters"
-            ));
+            return Err(format!("the `{trigger}` trigger has no `paths:` filters"));
         }
         if let Some(missing) = WATCHED_PATHS
             .into_iter()
             .find(|wanted| !filters.contains(wanted))
         {
-            return Some(format!("the `{trigger}` path filters omit {missing}"));
+            return Err(format!("`{trigger}` path filters omit {missing}"));
         }
     }
-    None
+    Ok(())
+}
+
+/// The properties the wiring must hold. Each is checked in order and the first
+/// failure names itself, so a broken file reports the one defect that matters.
+const CHECKS: [fn(&Wiring) -> Verdict; 7] = [
+    tool_is_pinned,
+    flags_name_a_proof,
+    cli_is_invoked,
+    target_runs_the_proof,
+    workflow_runs_the_target,
+    workflow_installs_the_prover,
+    triggers_watch_the_proof,
+];
+
+/// Returns why the proof wiring is broken, or `None` when it holds.
+///
+/// This is the one validator behind both the real files and every fixture, so a
+/// fixture that fails it is a fixture the real check would fail.
+fn wiring_problem(wiring: &Wiring) -> Option<String> {
+    CHECKS.into_iter().find_map(|check| check(wiring).err())
 }
 
 /// Returns why a proof target is inside the commit gates, or `None` when the
@@ -190,8 +179,8 @@ fn wiring_problem(makefile: &str, workflow: &str) -> Option<String> {
 /// Keeping the proof out of `all`, `lint` and `test` is what stops an unrelated
 /// change from waiting on a compiler fork and a solver. The developers' guide
 /// states that policy; this reads it from the Makefile it describes.
-fn gate_problem(makefile: &str) -> Option<String> {
-    let all = makefile.lines().find(|line| line.starts_with("all:"));
+fn gate_problem(makefile: &Makefile) -> Option<String> {
+    let all = makefile.mentions_header("all:");
     if let Some(word) = all.and_then(|line| {
         line.split_whitespace()
             .find(|word| matches!(*word, "verus" | "install-verus"))
@@ -199,7 +188,8 @@ fn gate_problem(makefile: &str) -> Option<String> {
         return Some(format!("`all` runs `{word}`"));
     }
     for target in ["lint", "test"] {
-        if let Some(line) = make_recipe(makefile, target)
+        if let Some(line) = makefile
+            .recipe(target)
             .into_iter()
             .find(|line| line.contains("verus"))
         {
@@ -212,9 +202,8 @@ fn gate_problem(makefile: &str) -> Option<String> {
 /// The real files must be wired.
 #[test]
 fn proofs_workflow_runs_the_pinned_proof() {
-    let makefile = read("Makefile").expect("read Makefile");
-    let workflow = read(".github/workflows/proofs.yml").expect("read proofs.yml");
-    let problem = wiring_problem(&makefile, &workflow);
+    let wiring = Wiring::read().expect("read the wiring files");
+    let problem = wiring_problem(&wiring);
     assert_eq!(
         problem, None,
         "the real Verus wiring is broken: {problem:?}"
@@ -224,7 +213,7 @@ fn proofs_workflow_runs_the_pinned_proof() {
 /// The real Makefile must keep the proof out of the commit gates.
 #[test]
 fn proof_targets_stay_outside_the_commit_gates() {
-    let makefile = read("Makefile").expect("read Makefile");
+    let makefile = Makefile::new(read("Makefile").expect("read Makefile"));
     let problem = gate_problem(&makefile);
     assert_eq!(
         problem, None,
@@ -279,12 +268,15 @@ const GOOD_WORKFLOW: &str = concat!(
 /// the defect each one introduces.
 #[test]
 fn the_validator_accepts_the_good_wiring() {
-    let wiring = wiring_problem(GOOD_MAKEFILE, GOOD_WORKFLOW);
+    let wiring = wiring_problem(&Wiring::new(
+        GOOD_MAKEFILE.to_owned(),
+        GOOD_WORKFLOW.to_owned(),
+    ));
     assert_eq!(
         wiring, None,
         "the validator rejected the good wiring: {wiring:?}"
     );
-    let gates = gate_problem(GOOD_MAKEFILE);
+    let gates = gate_problem(&Makefile::new(GOOD_MAKEFILE.to_owned()));
     assert_eq!(
         gates, None,
         "the validator rejected the good gates: {gates:?}"
@@ -364,7 +356,8 @@ fn the_validator_rejects_neutered_wiring(
     #[case] workflow: String,
     #[case] problem: &str,
 ) {
-    let found = wiring_problem(&makefile, &workflow).expect("the validator accepted broken wiring");
+    let found = wiring_problem(&Wiring::new(makefile, workflow))
+        .expect("the validator accepted broken wiring");
     assert!(found.contains(problem), "expected {problem:?} in {found:?}");
 }
 
@@ -378,8 +371,10 @@ fn the_gate_policy_check_rejects_a_proof_in_the_gates(
     #[case] snippet: &str,
     #[case] problem: &str,
 ) {
-    let makefile = GOOD_MAKEFILE.replace("all: check-fmt lint test\n", "");
-    let makefile = format!("{makefile}{snippet}");
-    let found = gate_problem(&makefile).expect("the policy check accepted a gated proof");
+    // The base has no `all` line, so each case supplies its own gate definition.
+    let without_all = GOOD_MAKEFILE.replace("all: check-fmt lint test\n", "");
+    let makefile = format!("{without_all}{snippet}");
+    let found =
+        gate_problem(&Makefile::new(makefile)).expect("the policy check accepted a gated proof");
     assert!(found.contains(problem), "expected {problem:?} in {found:?}");
 }
