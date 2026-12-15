@@ -25,7 +25,7 @@ use rstest::rstest;
 #[path = "verus_wiring/reader.rs"]
 mod reader;
 
-use reader::{Makefile, WATCHED_PATHS, Workflow};
+use reader::{Makefile, Trigger, WATCHED_PATHS, Workflow};
 
 /// The result of a read, which the tests unwrap.
 type Read<T> = Result<T, Box<dyn Error>>;
@@ -137,22 +137,24 @@ fn workflow_installs_the_prover(wiring: &Wiring) -> Verdict {
 }
 
 /// Requires a trigger's filters to be present and to cover every watched path.
-fn trigger_covers(trigger: &str, filters: &[&str]) -> Verdict {
+fn trigger_covers(trigger: Trigger, wiring: &Wiring) -> Verdict {
+    let name = trigger.name();
+    let filters = trigger.paths(&wiring.workflow);
     if filters.is_empty() {
-        return Err(format!("the `{trigger}` trigger has no `paths:` filters"));
+        return Err(format!("the `{name}` trigger has no `paths:` filters"));
     }
     WATCHED_PATHS
         .into_iter()
         .find(|wanted| !filters.contains(wanted))
         .map_or(Ok(()), |missing| {
-            Err(format!("`{trigger}` path filters omit {missing}"))
+            Err(format!("`{name}` path filters omit {missing}"))
         })
 }
 
 /// Requires both triggers to watch every path whose change needs a proof run.
 fn triggers_watch_the_proof(wiring: &Wiring) -> Verdict {
-    trigger_covers("pull_request", &wiring.workflow.pull_request_paths())?;
-    trigger_covers("push", &wiring.workflow.push_paths())
+    trigger_covers(Trigger::PullRequest, wiring)?;
+    trigger_covers(Trigger::Push, wiring)
 }
 
 /// The properties the wiring must hold. Each is checked in order and the first

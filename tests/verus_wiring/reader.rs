@@ -180,3 +180,32 @@ fn advance<'a>(scan: Scan, line: &'a str, head: &str) -> (Scan, Option<&'a str>)
         (Scan::InTrigger, _) => (Scan::InTrigger, None),
     }
 }
+
+/// A trigger whose path filters the wiring contract checks.
+///
+/// The trigger is one of two values, so it is an enum rather than a string key.
+#[derive(Clone, Copy)]
+pub enum Trigger {
+    /// The `pull_request` trigger.
+    PullRequest,
+    /// The `push` trigger.
+    Push,
+}
+
+impl Trigger {
+    /// Returns the trigger's name as the workflow spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PullRequest => "pull_request",
+            Self::Push => "push",
+        }
+    }
+
+    /// Returns the trigger's `paths:` entries.
+    pub fn paths(self, workflow: &Workflow) -> Vec<&str> {
+        match self {
+            Self::PullRequest => workflow.pull_request_paths(),
+            Self::Push => workflow.push_paths(),
+        }
+    }
+}
