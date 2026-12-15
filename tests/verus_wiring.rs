@@ -17,7 +17,7 @@
 //! File access goes through a `cap_std` directory handle rooted at the crate
 //! manifest directory, like `build_standard_ci.rs`.
 
-use std::error::Error;
+use std::{error::Error, path::Path};
 
 use cap_std::{ambient_authority, fs::Dir};
 use rstest::rstest;
@@ -31,7 +31,7 @@ use reader::{Makefile, Trigger, WATCHED_PATHS, Workflow};
 type Read<T> = Result<T, Box<dyn Error>>;
 
 /// Reads a file relative to the crate manifest directory.
-fn read(path: &str) -> Read<String> {
+fn read(path: impl AsRef<Path>) -> Read<String> {
     let root = Dir::open_ambient_dir(env!("CARGO_MANIFEST_DIR"), ambient_authority())?;
     Ok(root.read_to_string(path)?)
 }
@@ -67,8 +67,6 @@ impl Wiring {
 type Verdict = Result<(), String>;
 
 /// The failure message for a property that simply did not hold.
-fn broken(message: &str) -> Verdict { Err(message.to_owned()) }
-
 /// Requires the tool to be pinned to a revision of `rust-prover-tools`.
 fn tool_is_pinned(wiring: &Wiring) -> Verdict {
     match wiring.makefile.prover_tools_source() {
@@ -78,7 +76,7 @@ fn tool_is_pinned(wiring: &Wiring) -> Verdict {
         Some(source) => Err(format!(
             "PROVER_TOOLS_SOURCE is not a pinned tool: {source}"
         )),
-        None => broken("the Makefile never sets PROVER_TOOLS_SOURCE"),
+        None => Err("the Makefile never sets PROVER_TOOLS_SOURCE".to_owned()),
     }
 }
 
@@ -89,7 +87,7 @@ fn flags_name_a_proof(wiring: &Wiring) -> Verdict {
         Some(flags) => Err(format!(
             "VERUS_FLAGS names no proof file under verus/: {flags}"
         )),
-        None => broken("the Makefile never sets VERUS_FLAGS"),
+        None => Err("the Makefile never sets VERUS_FLAGS".to_owned()),
     }
 }
 
@@ -100,7 +98,7 @@ fn flags_name_a_proof(wiring: &Wiring) -> Verdict {
 fn cli_is_invoked(wiring: &Wiring) -> Verdict {
     match wiring.makefile.prover_tools_command() {
         Some(command) if command.contains("prover-tools") => Ok(()),
-        _ => broken("the Makefile never invokes the prover-tools CLI"),
+        _ => Err("the Makefile never invokes the prover-tools CLI".to_owned()),
     }
 }
 
@@ -114,7 +112,7 @@ fn target_runs_the_proof(wiring: &Wiring) -> Verdict {
     if runs {
         Ok(())
     } else {
-        broken("the `verus` target does not run `verus run` with VERUS_FLAGS")
+        Err("the `verus` target does not run `verus run` with VERUS_FLAGS".to_owned())
     }
 }
 
@@ -123,7 +121,7 @@ fn workflow_runs_the_target(wiring: &Wiring) -> Verdict {
     if wiring.workflow.runs_make_verus() {
         Ok(())
     } else {
-        broken("the Proofs workflow never runs `make verus`")
+        Err("the Proofs workflow never runs `make verus`".to_owned())
     }
 }
 
@@ -132,7 +130,7 @@ fn workflow_installs_the_prover(wiring: &Wiring) -> Verdict {
     if wiring.workflow.installs_the_prover() {
         Ok(())
     } else {
-        broken("the Proofs workflow installs no pinned prover")
+        Err("the Proofs workflow installs no pinned prover".to_owned())
     }
 }
 
