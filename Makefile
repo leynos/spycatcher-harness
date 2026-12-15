@@ -175,7 +175,11 @@ install-verus: ## Install the pinned Verus release for local proof runs
 	@printf 'prover-tools: target=install-verus\n' >&2
 	@$(PROVER_TOOLS) verus install $(VERUS_INSTALL_FLAGS)
 
-verus: ## Run the Verus proofs (outside test and lint)
+# `verus` installs a missing verifier itself, so under `-j` both targets could
+# install at once. The pinned installer deletes and moves non-atomically and
+# assumes it owns the directory, so concurrent installs can destroy each
+# other's files. Making `install-verus` a prerequisite serialises them.
+verus: install-verus ## Run the Verus proofs (outside test and lint)
 	@printf 'prover-tools: source=%s\n' '$(PROVER_TOOLS_SOURCE)' >&2
 	@printf 'prover-tools: target=verus\n' >&2
 	@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)

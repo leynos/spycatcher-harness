@@ -64,7 +64,7 @@ and to take Verus through it.
 - The smoke proof under `verus/smoke/` establishes only that the wiring
   works. It deliberately proves nothing about this repository's code, so a
   failure points at the toolchain — the installation, the invocation, the
-  pinned release, or the solver — rather than at a proof of ours. It is a
+  pinned release, or the solver — rather than at a repository proof. It is a
   diagnostic signal, not a conclusive localization.
 
 ## Consequences

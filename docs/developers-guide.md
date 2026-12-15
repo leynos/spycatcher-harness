@@ -912,10 +912,22 @@ make verus
 ```
 
 `make install-verus` unpacks the release into `.verus/<version>` below the
-repository root, which Git ignores. These commands target Linux x86-64: the
-pins name only the `x86-linux` Verus archive, so another host or architecture
-has no verified archive to install. Supporting another host means adding target
-selection and matching checksums upstream, in `rust-prover-tools`, not here.
+repository root, which Git ignores. `make verus` depends on it, so a proof run
+installs a missing release first; the installer reuses an existing
+installation, and the dependency also stops a parallel
+`make -j2 install-verus verus` from running two installers at once. That
+matters because the pinned installer deletes and moves the published tree
+non-atomically and assumes it owns the directory.
+
+These commands target Linux x86-64 with glibc 2.39 or later, which means Ubuntu
+24.04 or a later release. The pins name only the `x86-linux` Verus archive, and
+both it and the Z3 build bundled with it are tagged for that glibc floor, so
+another architecture has no verified archive to install and an older runtime
+such as Ubuntu 22.04 (glibc 2.35) can refuse to load `verus` or its `z3` with a
+`GLIBC_2.3x not found` error. That failure appears only when the proof runs:
+`make install-verus` can still succeed, because unpacking needs no working
+binary. Supporting another host means adding target selection and matching
+checksums upstream, in `rust-prover-tools`, not here.
 
 Both targets invoke the `prover-tools` command-line interface (CLI) from
 [`leynos/rust-prover-tools`](https://github.com/leynos/rust-prover-tools)
@@ -926,7 +938,7 @@ files are selected by `VERUS_FLAGS`, which names `verus/smoke/main.rs` until
 the SSE frame kernel's proof lands with roadmap item `2.1.3`. The smoke proof
 is deliberately trivial, so a failure points at the prover toolchain — the
 installation, the invocation, the pinned release, or the solver — instead of at
-a proof of ours. It is a diagnostic signal rather than a conclusive
+a repository proof. It is a diagnostic signal rather than a conclusive
 localization, and it establishes nothing about this repository's code.
 
 `prover-tools verus run` reads the Rust toolchain the Verus release reports and
