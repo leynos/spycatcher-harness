@@ -25,6 +25,15 @@ impl Makefile {
     /// Wraps Makefile text.
     pub fn new(text: String) -> Self { Self(text) }
 
+    /// Returns the pinned `rust-prover-tools` source, if the file sets it.
+    pub fn prover_tools_source(&self) -> Option<String> { self.variable("PROVER_TOOLS_SOURCE") }
+
+    /// Returns the `prover-tools` command line, if the file sets it.
+    pub fn prover_tools_command(&self) -> Option<String> { self.variable("PROVER_TOOLS") }
+
+    /// Returns the flags the proof run receives, if the file sets them.
+    pub fn verus_flags(&self) -> Option<String> { self.variable("VERUS_FLAGS") }
+
     /// Returns the value of a variable's assignment, if it has one.
     ///
     /// Both the lazy `?=` and the plain `=` forms are read, because either leaves
@@ -90,6 +99,18 @@ pub struct Workflow(String);
 impl Workflow {
     /// Wraps workflow text.
     pub fn new(text: String) -> Self { Self(text) }
+
+    /// Returns whether the workflow installs the pinned prover action.
+    pub fn installs_the_prover(&self) -> bool { self.mentions("install-prover-tools@") }
+
+    /// Returns whether the workflow runs `make verus`.
+    pub fn runs_make_verus(&self) -> bool { self.mentions("make verus") }
+
+    /// Returns the `paths:` entries of the pull-request trigger.
+    pub fn pull_request_paths(&self) -> Vec<&str> { self.paths("pull_request") }
+
+    /// Returns the `paths:` entries of the push trigger.
+    pub fn push_paths(&self) -> Vec<&str> { self.paths("push") }
 
     /// Returns whether the text contains `needle` outside a comment.
     pub fn mentions(&self, needle: &str) -> bool {

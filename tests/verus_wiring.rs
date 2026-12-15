@@ -71,7 +71,7 @@ fn broken(message: &str) -> Verdict { Err(message.to_owned()) }
 
 /// Requires the tool to be pinned to a revision of `rust-prover-tools`.
 fn tool_is_pinned(wiring: &Wiring) -> Verdict {
-    match wiring.makefile.variable("PROVER_TOOLS_SOURCE") {
+    match wiring.makefile.prover_tools_source() {
         Some(source) if source.starts_with("git+") && source.contains("rust-prover-tools@") => {
             Ok(())
         }
@@ -82,9 +82,9 @@ fn tool_is_pinned(wiring: &Wiring) -> Verdict {
     }
 }
 
-/// Requires `VERUS_FLAGS` to select a proof file under `verus/`.
+/// Requires the proof flags to select a file under `verus/`.
 fn flags_name_a_proof(wiring: &Wiring) -> Verdict {
-    match wiring.makefile.variable("VERUS_FLAGS") {
+    match wiring.makefile.verus_flags() {
         Some(flags) if flags.contains("--proof-file") && flags.contains("verus/") => Ok(()),
         Some(flags) => Err(format!(
             "VERUS_FLAGS names no proof file under verus/: {flags}"
@@ -93,13 +93,13 @@ fn flags_name_a_proof(wiring: &Wiring) -> Verdict {
     }
 }
 
-/// Requires the `PROVER_TOOLS` variable to invoke the `prover-tools` CLI.
+/// Requires the prover command to invoke the `prover-tools` CLI.
 ///
 /// The CLI name lives in that variable, not in the recipe line, so it is checked
 /// apart from the target that uses it.
 fn cli_is_invoked(wiring: &Wiring) -> Verdict {
-    match wiring.makefile.variable("PROVER_TOOLS") {
-        Some(value) if value.contains("prover-tools") => Ok(()),
+    match wiring.makefile.prover_tools_command() {
+        Some(command) if command.contains("prover-tools") => Ok(()),
         _ => broken("the Makefile never invokes the prover-tools CLI"),
     }
 }
@@ -120,7 +120,7 @@ fn target_runs_the_proof(wiring: &Wiring) -> Verdict {
 
 /// Requires the workflow to run `make verus`.
 fn workflow_runs_the_target(wiring: &Wiring) -> Verdict {
-    if wiring.workflow.mentions("make verus") {
+    if wiring.workflow.runs_make_verus() {
         Ok(())
     } else {
         broken("the Proofs workflow never runs `make verus`")
@@ -129,28 +129,30 @@ fn workflow_runs_the_target(wiring: &Wiring) -> Verdict {
 
 /// Requires the workflow to install the prover through the pinned shared action.
 fn workflow_installs_the_prover(wiring: &Wiring) -> Verdict {
-    if wiring.workflow.mentions("install-prover-tools@") {
+    if wiring.workflow.installs_the_prover() {
         Ok(())
     } else {
         broken("the Proofs workflow installs no pinned prover")
     }
 }
 
+/// Requires a trigger's filters to be present and to cover every watched path.
+fn trigger_covers(trigger: &str, filters: &[&str]) -> Verdict {
+    if filters.is_empty() {
+        return Err(format!("the `{trigger}` trigger has no `paths:` filters"));
+    }
+    WATCHED_PATHS
+        .into_iter()
+        .find(|wanted| !filters.contains(wanted))
+        .map_or(Ok(()), |missing| {
+            Err(format!("`{trigger}` path filters omit {missing}"))
+        })
+}
+
 /// Requires both triggers to watch every path whose change needs a proof run.
 fn triggers_watch_the_proof(wiring: &Wiring) -> Verdict {
-    for trigger in ["pull_request", "push"] {
-        let filters = wiring.workflow.paths(trigger);
-        if filters.is_empty() {
-            return Err(format!("the `{trigger}` trigger has no `paths:` filters"));
-        }
-        if let Some(missing) = WATCHED_PATHS
-            .into_iter()
-            .find(|wanted| !filters.contains(wanted))
-        {
-            return Err(format!("`{trigger}` path filters omit {missing}"));
-        }
-    }
-    Ok(())
+    trigger_covers("pull_request", &wiring.workflow.pull_request_paths())?;
+    trigger_covers("push", &wiring.workflow.push_paths())
 }
 
 /// The properties the wiring must hold. Each is checked in order and the first
