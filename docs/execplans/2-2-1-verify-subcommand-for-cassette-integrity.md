@@ -135,9 +135,9 @@ not exist.
     `recorded_at` as RFC 3339 (`D3`).
 
   No new runtime crate is authorized.
-- Verus is not adopted in this task (`D7`). No prover tooling, pins, or
-  Makefile targets are added. `make all` keeps exactly the prerequisites that
-  `tests/test_make_all.py` pins.
+- Use Verus through
+  [rust-prover-tools](https://github.com/leynos/rust-prover-tools) for the
+  ordering proof (`D7`). Keep the proof gate separate from `make all`.
 - The library is pre-release: no tag in this repository's history is an
   ancestor of `HEAD`. The `v0.5.0` to `v0.9.1` tags come from an unrelated
   history. Interfaces may therefore change without compatibility shims, but
@@ -149,7 +149,7 @@ not exist.
 
 ## Tolerances (exception triggers)
 
-The comparison base is `origin/main` at `c3e6d76`. Count with:
+The comparison base is `origin/main` at `d88575d`. Count with:
 
 ```bash
 git diff --numstat origin/main...HEAD -- . \
@@ -160,9 +160,9 @@ git diff --numstat origin/main...HEAD -- . \
 Limits are net lines (additions minus deletions) per category. Each file counts
 in exactly one category, by whole file:
 
-- Code: `src/**`, and `tests/**` including `.feature` and `insta` `.snap`
-  files.
-- Configuration: `Cargo.toml` and `i18n/**/*.ftl`.
+- Code: `src/**`, `verus/**`, and `tests/**` including `.feature` and
+  `insta` `.snap` files.
+- Configuration: `tools/verus/**`, `Cargo.toml`, and `i18n/**/*.ftl`.
 - Documentation: `docs/**`, except this ExecPlan.
 - Excluded: this ExecPlan, the generated `Cargo.lock`, and the generated
   `typos.toml`. If `make spelling` regenerates `typos.toml`, that change goes
@@ -305,7 +305,7 @@ Reaching any of these thresholds means stop and escalate.
   layering, googletest and MSRV, timestamp parsing.
 - [ ] `EP-M1` finding model, report, and I/O and schema checks.
 - [ ] `EP-M2` hash and request-integrity checks.
-- [ ] `EP-M3` ordering checks.
+- [ ] `EP-M3` ordering checks and Verus proof.
 - [ ] `EP-M4` redaction checks and layered verify configuration.
 - [ ] `EP-M5` application service, renderers, CLI dispatch, and exit codes.
 - [ ] `EP-M6` documentation, ADR, roadmap closure, and full gates.
@@ -513,9 +513,8 @@ Reaching any of these thresholds means stop and escalate.
       documented default.
     - Value heuristics, which risk false positives and secret echo.
   - Date/Author: 2026-11-15; revised after panel review.
-- D7. Decision: do not adopt Verus in this task.
-  - What replaces it: exhaustive bounded enumeration plus property tests
-    discharge the ordering kernel's invariant.
+- D7. Use Verus for the unbounded ordering proof. The user selected this on
+  2026-12-16 after panel review. Retain the executable checks below.
   - The kernel: `adjacent_violations` returns every index `k` whose adjacent
     pair `(k-1, k)` violates a predicate. Its only unbounded content is that
     adjacent non-descent implies global non-decreasing order, which follows
@@ -525,30 +524,8 @@ Reaching any of these thresholds means stop and escalate.
     Enumerating all 55,987 sequences over `{0..5}` of length 0 to 6 is
     therefore exhaustive for every `u64` sequence up to length 6. A property
     test against a quadratic oracle covers longer sequences.
-  - Rationale:
-    - `AGENTS.md` and the user brief warn against artificial proof
-      obligations.
-    - Three of four panel experts judged a Verus proof of this kernel
-      disproportionate. One called it "rigorous, but thin in substance".
-    - It would put the repository's first prover wiring (pins, Makefile
-      targets, contract tests, an ADR) on the critical path.
-    - It would require a non-idiomatic production loop.
-    - The textual-identity bridge cannot work, because Verus `invariant` and
-      `decreases` clauses sit inside the loop syntax.
-    - No other obligation in this feature has unbounded content over a small,
-      stable, pure kernel. Hashing rests on SHA-256 and `serde_json` axioms.
-      Escaping is a character map, and a `Seq<char>` proof would not bridge to
-      the shipped `String` code.
-  - Recommended follow-up: a separate roadmap task to adopt Verus via
-    `prover-tools`, aimed at the replay sequential-cursor invariants in
-    `src/cassette/matching/`.
-  - Rejected:
-    - A Verus proof of `first_descent`; see the panel findings in the revision
-      note.
-    - Kani, which adds bounded checking that the order-isomorphic enumeration
-      already provides without tool wiring.
-  - Date/Author: 2026-11-15, planning agent after panel review. This is a
-    user-visible choice, flagged for approval.
+  - Scope the proof to the descent predicate on stream offsets. The
+    interaction rule combines two comparisons and need not be transitive.
 - D8. Decision: limit reads to 256 MiB (`MAX_VERIFY_DOCUMENT_BYTES`).
   - `Dir::metadata` must report a regular file with
     `len() <= MAX_VERIFY_DOCUMENT_BYTES`.
@@ -756,7 +733,7 @@ Trace links:
 ```plaintext
 REQ-schema    -> EP-M1 -> verify::schema tests; BDD "unsupported format version"; e2e exit 1
 REQ-hash      -> EP-M2 -> verify::hash tests + mutation property; BDD "hand-edited body"
-REQ-ordering  -> EP-M3 -> ordering enumeration + properties; BDD "stream timing", "record twice"
+REQ-ordering  -> EP-M3 -> Verus proof, enumeration + properties; BDD "stream timing", "record twice"
 REQ-redaction -> EP-M4 -> redaction tests + agreement property; BDD "authorization header"
 REQ-output    -> EP-M5 -> insta snapshots (text/json/github); escaping + secret-echo properties
 REQ-exit      -> EP-M1, EP-M5 -> outcome table; e2e table over every class and exit 2 cases
@@ -1041,31 +1018,38 @@ Assertion style:
 
 ### Formal verification decision
 
-No formal prover is used (`D7`).
+In `EP-M3`, model stream offsets as a finite sequence of mathematical integers.
+Map each `u64` to its exact non-negative value and each Rust index to its
+zero-based position. Specify the result independently as the strictly
+increasing list containing exactly those right indices whose preceding offset
+is greater.
 
-The one unbounded obligation, `L-adjacent-global`, is a single transitivity
-induction. The design document states and argues it. Exhaustive enumeration by
-order-isomorphism checks it for every `u64` sequence up to length 6, and
-property tests cover longer inputs.
+In `verus/ordering.rs`, verify a scan starting with an empty result. After each
+prefix, prove that all reported indices lie within that prefix, are strictly
+increasing, and contain every descent and only descents. Prove termination by
+the remaining length. Prove `L-adjacent-global` by induction on index distance,
+then derive both directions of `INV-adjacent-complete`, including empty and
+singleton inputs. Do not admit lemmas or assume the conclusion.
 
-A Verus proof would add unbounded certainty over a mirror of a six-line
-function. It would cost the repository's first prover wiring, and its bridge to
-the shipped code would be weaker than the exhaustive check of the shipped code
-itself.
+The proof covers the model. Compare the shipped iterator's complete index list
+with an independent oracle in the exhaustive and property tests. Document the
+correspondence between each scanned pair and the iterator's right index. The
+proof does not establish compiler equivalence, interaction ordering, hashing,
+or the absence of the races in `D3` and `D8`.
 
-All other obligations either depend on external behaviour treated as axioms
-(SHA-256, `serde_json`, the GitHub runner) or are finite maps and tables that
-the tests cover exhaustively.
+Record the wrapper revision, solver prerequisites and verified release pins in
+`EP-M3`. Use `tools/verus/VERSION` and `tools/verus/SHA256SUMS`. Run from the
+repository root in `EP-M3` and again at final acceptance.
 
-Residual gaps:
+```bash
+prover-tools verus install
+prover-tools verus run --proof-file verus/ordering.rs
+```
 
-- the kernel above length 6 is covered by the transitivity argument and
-  sampling, not by proof;
-- the time-of-check-to-time-of-use (TOCTOU) race in `D8`;
-- the concurrent-completion race in `D3`.
-
-A follow-up Verus adoption task is recommended for the replay cursor
-invariants, where the content is unbounded and non-trivial.
+Require successful verification of every obligation. In a scratch copy, omit
+the last pair and require a failed completeness check. A tool failure does not
+count as a rejected mutation. Stop if the pins cannot be verified or the proof
+cannot be completed within the existing tolerances.
 
 ### Suggested BDD features
 
@@ -1277,6 +1261,7 @@ Green:
    with iterator adapters. Clippy's `indexing_slicing` is denied, so it must
    not index.
 3. Implement the pair rule, the stream rules, and the skip records.
+4. Complete the proof and negative control in “Formal verification decision”.
 
 The codes are `ordering.interaction_start_order`,
 `ordering.stream_timing_length_mismatch`,
@@ -1469,7 +1454,8 @@ callers update in the same commit.
   - Recovery: revert.
 - `EP-M3`:
   - End state: ordering findings.
-  - Acceptance: the enumeration, the properties, and the BDD scenarios,
+  - Acceptance: the Verus proof and negative control, enumeration,
+    properties, and BDD scenarios,
     including the two-session case.
   - Conformance: `SseParser` is unchanged.
   - Recovery: revert.
@@ -1739,7 +1725,7 @@ Dependencies:
   with exact versions settled in `EP-M0`;
 - the `time` crate's `parsing` feature, on the existing dependency.
 
-There is no new runtime crate and no prover tooling.
+Verus is a development tool. There is no new runtime crate.
 
 ## Revision note
 
@@ -1782,3 +1768,15 @@ There is no new runtime crate and no prover tooling.
     `open_rooted_parent` is private, and an additional
     `ModeNotYetImplemented` reference at `docs/users-guide.md:334`.
   - Remaining work: user approval, then `EP-M0`.
+
+### 2026-12-16 review decisions
+
+The user selected Verus for `D7` and accepted exit code `2` for configuration
+errors (including invalid locales) across all subcommands, reserving `1` for
+findings. The user also accepted removal of the pre-release public
+`HarnessError::ModeNotYetImplemented` variant, the `time` parsing feature for
+`recorded_at`, and the `googletest` and `pretty_assertions` dev-dependencies.
+
+The plan still awaits approval. At the start of `EP-M0`, recheck the original
+`c3e6d76` source references against the rebased tree, particularly locale
+resolution, configuration errors and the existing CLI tests.
