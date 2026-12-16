@@ -79,9 +79,11 @@ and to take Verus through it.
 - The path filters in `proofs.yml` are the contract that keeps a proof honest:
   when the SSE frame kernel's proof lands, the kernel's source path must join
   each filter, or a change to the verified code will not re-run its proof.
-- The pins are held by concordat's `rust-prover-tooling` audit rather than by
-  a repository test, because a test asserting pinned text breaks on a reformat
-  without proving behaviour.
+- The pins are audited by concordat's `rust-prover-tooling` rule, and the
+  repository also runs a wiring contract test, `tests/verus_wiring.rs`, through
+  `make test`. That test asserts the behaviour the audit describes — that the
+  proof runs and re-runs — rather than the pinned literals, so bumping a pin or
+  reformatting the files still leaves it passing.
 - `tools/verus/SHA256SUMS` records a digest the Verus release does not publish.
   It was computed from a fresh download and equals the digest `ddlint` and
   `netsuke` hold for the same archive; refreshing a pin means downloading the

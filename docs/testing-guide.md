@@ -57,6 +57,8 @@ make fmt        # apply Rust and Markdown formatting
 
 See `AGENTS.md` for the full command expansions and commit gating requirements.
 
-Verus proofs run through `make verus`, which stays outside these gates; see
-[formal verification](developers-guide.md#formal-verification) in the
-developer's guide.
+Verus proofs run through `make verus`, which stays outside these gates, but
+`make test` runs `tests/verus_wiring.rs` to check that the proof is still wired
+to run: the pinned tool, the proof target, the workflow step, and its path
+filters. See [formal verification](developers-guide.md#formal-verification) in
+the developer's guide.

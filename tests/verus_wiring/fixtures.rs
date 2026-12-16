@@ -6,50 +6,11 @@
 
 use rstest::rstest;
 
+use self::good::{GOOD_MAKEFILE, GOOD_WORKFLOW};
 use super::{Makefile, Wiring, gate_problem, wiring_problem};
 
-/// A good fixture the neutered cases are derived from.
-const GOOD_MAKEFILE: &str = concat!(
-    "PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@592558f\n",
-    "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
-    "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
-    "\n",
-    "all: check-fmt lint test\n",
-    "\n",
-    "lint:\n",
-    "\tcargo clippy\n",
-    "\n",
-    "test:\n",
-    "\tcargo test\n",
-    "\n",
-    "verus:\n",
-    "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
-);
-
-/// A good workflow the neutered cases are derived from.
-const GOOD_WORKFLOW: &str = concat!(
-    "name: Proofs\n",
-    "'on':\n",
-    "  pull_request:\n",
-    "    paths:\n",
-    "      - 'verus/**'\n",
-    "      - 'tools/verus/**'\n",
-    "      - 'Makefile'\n",
-    "      - '.github/workflows/proofs.yml'\n",
-    "  push:\n",
-    "    branches: [main]\n",
-    "    paths:\n",
-    "      - 'verus/**'\n",
-    "      - 'tools/verus/**'\n",
-    "      - 'Makefile'\n",
-    "      - '.github/workflows/proofs.yml'\n",
-    "  workflow_dispatch:\n",
-    "jobs:\n",
-    "  verus:\n",
-    "    steps:\n",
-    "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n",
-    "      - run: make verus\n",
-);
+#[path = "good.rs"]
+mod good;
 
 /// The validator accepts the good wiring, so the fixtures below fail only for
 /// the defect each one introduces.
@@ -267,6 +228,103 @@ fn a_continued_value_is_joined(#[case] replacement: &str) {
     GOOD_WORKFLOW.replace(
         "install-prover-tools@46fdc68",
         "install-prover-tools@main"
+    ),
+    "installs no pinned prover"
+)]
+#[case::condition_after_the_proof_run(
+    // The `if:` arrives after the `run:`, so a reader that records a value as
+    // its line arrives counts a command GitHub never runs.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - run: make verus\n        if: false\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::condition_after_the_installer(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n",
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n        if: false\n"
+    ),
+    "installs no pinned prover"
+)]
+#[case::job_condition_after_the_steps(
+    // GitHub accepts a job's `if:` after its `steps:`, so the whole job must be
+    // read before any step of it counts.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - run: make verus\n    if: false\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::make_failure_masked(
+    // `|| true` keeps the step green when the proof fails, so the workflow
+    // reports a passing proof that did not verify.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - run: make verus || true\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::make_dry_run_bundled(
+    // Make accepts a short-option cluster, so `-sn` suppresses the recipe just
+    // as `-n` does.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make verus -sn\n"),
+    "never runs `make verus`"
+)]
+#[case::make_question_bundled(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make -nq verus\n"),
+    "never runs `make verus`"
+)]
+#[case::make_with_a_directory_change(
+    // `-C .` is an option rather than the target, so the word after `make` is
+    // not `verus` and the call does not count. The repository writes a plain
+    // `make verus`, and a reader that accepted this form could also accept
+    // `-C elsewhere`.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make -C . verus\n"),
+    "never runs `make verus`"
+)]
+#[case::negative_subpath_filter_excludes_the_proof(
+    // The watched directory is still listed, but a negation removes the proof
+    // file inside it, so a change to the proof does not re-run.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  push:",
+        "      - '.github/workflows/proofs.yml'\n      - '!verus/smoke/**'\n  push:"
+    ),
+    "path filters exclude 'verus/**'"
+)]
+#[case::proof_run_inside_a_block_scalar(
+    // The shell only prints this text; the workflow never runs `make verus`.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        concat!(
+            "      - run: |\n",
+            "          cat <<'EOF'\n",
+            "          run: make verus\n",
+            "          EOF\n",
+        ),
+    ),
+    "never runs `make verus`"
+)]
+#[case::installer_inside_a_block_scalar(
+    // An embedded `uses:` in a scalar body is printed, not executed. The real
+    // installer step is replaced by a block scalar that names the action, so
+    // the proof step stays valid and only the installer evidence is removed.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n",
+        concat!(
+            "      - run: |\n",
+            "          print('uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68')\n",
+        ),
     ),
     "installs no pinned prover"
 )]

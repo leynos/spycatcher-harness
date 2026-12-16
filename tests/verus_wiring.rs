@@ -23,13 +23,18 @@ use cap_std::{ambient_authority, fs::Dir};
 
 #[path = "verus_wiring/fixtures.rs"]
 mod fixtures;
+#[path = "verus_wiring/paths.rs"]
+mod paths;
+#[path = "verus_wiring/property.rs"]
+mod property;
 #[path = "verus_wiring/reader.rs"]
 mod reader;
 #[path = "verus_wiring/workflow.rs"]
 mod workflow;
 
+use paths::Trigger;
 use reader::{Makefile, runs_prover};
-use workflow::{Trigger, Workflow};
+use workflow::Workflow;
 
 /// The repository-relative paths the workflow must watch: the proof files, the
 /// release pins, the Makefile that runs them, and the workflow itself.
@@ -67,7 +72,8 @@ impl Wiring {
     }
 
     /// Wraps the two file texts.
-    fn new(makefile: String, workflow: String) -> Self {
+    #[must_use]
+    pub fn new(makefile: String, workflow: String) -> Self {
         Self {
             makefile: Makefile::new(makefile),
             workflow: Workflow::new(workflow),
@@ -140,6 +146,30 @@ fn workflow_installs_the_prover(wiring: &Wiring) -> Verdict {
 /// Returns a workflow path pattern without its surrounding quotes.
 fn unquote(pattern: &str) -> &str { pattern.trim_matches('\'') }
 
+/// Returns whether a filter pattern covers some part of a watched path.
+///
+/// A trigger runs when any changed file matches, so a positive pattern that
+/// names a watched path or a directory inside it keeps that path covered. The
+/// `**` suffix is what this repository's patterns use, and it matches a path and
+/// everything below it, which is why `'verus/**'` covers `verus/smoke/main.rs`.
+fn covers(filter: &str, wanted: &str) -> bool {
+    let target = unquote(wanted).trim_end_matches("/**");
+    let entry = unquote(filter);
+    entry == unquote(wanted) || entry.trim_end_matches("/**") == target
+}
+
+/// Returns whether a filter pattern excludes some part of a watched path.
+///
+/// GitHub evaluates the list in order and a later `!pattern` removes what an
+/// earlier positive matched, so excluding `verus/smoke/**` stops a change to
+/// the proof from re-running it even though `'verus/**'` is still listed.
+fn excludes(filter: &str, wanted: &str) -> bool {
+    let target = unquote(wanted).trim_end_matches("/**");
+    unquote(filter)
+        .strip_prefix('!')
+        .is_some_and(|negative| negative.starts_with(target))
+}
+
 /// Requires a trigger's filters to be present and to cover every watched path.
 fn trigger_covers(trigger: Trigger, wiring: &Wiring) -> Verdict {
     let name = trigger.name();
@@ -149,21 +179,20 @@ fn trigger_covers(trigger: Trigger, wiring: &Wiring) -> Verdict {
     }
     if let Some(missing) = WATCHED_PATHS
         .into_iter()
-        .find(|wanted| !filters.contains(wanted))
+        .find(|wanted| !filters.iter().any(|filter| covers(filter, wanted)))
     {
         return Err(format!("`{name}` path filters omit {missing}"));
     }
-    // GitHub evaluates the patterns in order, so a later `!pattern` excludes an
-    // earlier match. Every watched path must therefore stay unre-excluded.
+    // A listed path is not covered if a later negation removes it, or any part
+    // of the tree it stands for, so both whole-path and subpath exclusions are
+    // rejected.
     WATCHED_PATHS
         .into_iter()
         .find_map(|wanted| {
-            // A YAML entry is quoted, so the `!` sits inside the quotes.
-            let excluded = filters
+            filters
                 .iter()
-                .filter_map(|filter| unquote(filter).strip_prefix('!'))
-                .any(|negative| negative == unquote(wanted));
-            excluded.then(|| format!("`{name}` path filters exclude {wanted}"))
+                .any(|filter| excludes(filter, wanted))
+                .then(|| format!("`{name}` path filters exclude {wanted}"))
         })
         .map_or(Ok(()), Err)
 }

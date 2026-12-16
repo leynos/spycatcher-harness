@@ -1,7 +1,10 @@
 //! The workflow half of the wiring readers.
 //!
-//! It models the steps a workflow would execute and the paths that trigger it,
-//! so a `name:` or a comment cannot stand in for a `run:` command.
+//! It models the steps a workflow would execute, so a `name:` or a comment
+//! cannot stand in for a `run:` command. The path filters that decide whether a
+//! change triggers the workflow live in the path module.
+
+use crate::paths::Trigger;
 
 /// One line of workflow text.
 #[derive(Clone, Copy)]
@@ -24,6 +27,10 @@ impl<'a> Text<'a> {
     }
 
     /// Returns the executable value of a step line, ignoring names and comments.
+    ///
+    /// A block scalar's body is skipped entirely: it is data the shell may
+    /// print, not a key the workflow executes, so an embedded `run:` or
+    /// `uses:` inside a heredoc or a `|` body is not evidence.
     fn step_value(self) -> Option<StepValue<'a>> {
         if self.is_inert() {
             return None;
@@ -38,33 +45,22 @@ impl<'a> Text<'a> {
             .map(|action| StepValue::Uses(action.trim()))
     }
 
-    /// Advances the scan by one line, returning any filter entry it starts.
-    fn advance(self, scan: Scan, head: &str) -> (Scan, Option<&'a str>) {
-        let trimmed = self.0.trim();
-        if self.indent() == 2 {
-            let next = if trimmed == head {
-                Scan::InTrigger
-            } else {
-                Scan::Outside
-            };
-            return (next, None);
-        }
-        match (scan, trimmed) {
-            (Scan::Outside, _) => (Scan::Outside, None),
-            (Scan::InTrigger | Scan::InPaths, "paths:") => (Scan::InPaths, None),
-            (Scan::InPaths, entry) => entry
-                .strip_prefix("- ")
-                .map_or((Scan::InTrigger, None), |name| {
-                    (Scan::InPaths, Some(name.trim()))
-                }),
-            (Scan::InTrigger, _) => (Scan::InTrigger, None),
-        }
+    /// Returns whether the line opens a block scalar, so later indented lines
+    /// are its body and not workflow keys.
+    fn opens_block_scalar(self) -> bool {
+        let key = self.key_text();
+        ["run:", "script:"].iter().any(|prefix| {
+            key.strip_prefix(prefix).is_some_and(|rest| {
+                let value = rest.trim();
+                value.starts_with('|') || value.starts_with('>')
+            })
+        })
     }
 }
 
-/// Records the executable value of a line, if it holds one.
-fn record(commands: &mut Vec<String>, uses: &mut Vec<String>, line: &str) {
-    match Text(line).step_value() {
+/// Records the executable value of one step line, if it holds one.
+fn record_line(line: Text<'_>, commands: &mut Vec<String>, uses: &mut Vec<String>) {
+    match line.step_value() {
         Some(StepValue::Run(command)) => commands.push(command.to_owned()),
         Some(StepValue::Uses(action)) => uses.push(action.to_owned()),
         None => {}
@@ -93,77 +89,164 @@ enum StepValue<'a> {
     Uses(&'a str),
 }
 
-/// The running condition of the workflow while its steps are read.
+/// Returns whether a condition can keep what it guards from running.
 ///
-/// A line at job-key indent (two spaces, not a step) starts a new job and resets
-/// the step state. GitHub skips a step whose `if:` is constant-false, and every
-/// step under a skipped job is skipped too, so both are tracked.
-#[derive(Default)]
-struct Walk {
-    /// Whether the reader is inside a step's block.
-    in_step: bool,
-    /// Whether the current step is disabled, or carries any other condition.
-    step_blocked: bool,
-    /// Whether the enclosing job is disabled, or carries any other condition.
-    job_blocked: bool,
+/// Only an absent condition or exactly `true` lets it run; a compound
+/// expression or a context check fails closed.
+fn blocks(key: &str) -> bool { key.starts_with("if:") && !is_true(key) }
+
+/// One workflow step: its `- ` line and every deeper line that belongs to it.
+///
+/// A step's `if:` can follow its `run:` or `uses:` on a later line, so recording
+/// a value as the line arrives would credit a command from a disabled step.
+/// Holding the block first means its condition is known before anything counts.
+struct Step<'a> {
+    /// The indent of the `- ` line, which ends the step when reached again.
+    indent: usize,
+    /// The step's own lines, the header first.
+    lines: Vec<Text<'a>>,
 }
 
-impl Walk {
-    /// Updates the state from one line, before its value is recorded.
-    fn observe(&mut self, line: Text<'_>) {
-        let key = line.key_text();
-        // A two-space key is a job or trigger key: a new job begins here.
-        if line.indent() == 2 && !line.starts_step() {
-            self.in_step = false;
-            self.step_blocked = false;
-            self.job_blocked = key.starts_with("if:") && !is_true(key);
-            return;
-        }
-        if line.starts_step() {
-            self.in_step = true;
-            // A proof or installer step must be unconditional, or exactly
-            // `true`; any other condition can keep it from running.
-            self.step_blocked = key.starts_with("if:") && !is_true(key);
-            return;
-        }
-        if !key.starts_with("if:") {
-            return;
-        }
-        if self.in_step {
-            self.step_blocked |= !is_true(key);
-        } else {
-            self.job_blocked |= !is_true(key);
+impl<'a> Step<'a> {
+    /// Starts a step at its `- ` line.
+    fn new(first: Text<'a>) -> Self {
+        Self {
+            indent: first.indent(),
+            lines: vec![first],
         }
     }
 
-    /// Returns whether a value on this line would execute.
-    fn executes(&self) -> bool { !(self.step_blocked || self.job_blocked) }
+    /// Returns whether a line continues this step rather than ending it.
+    fn accepts(&self, line: Text<'a>) -> bool { !line.starts_step() && line.indent() > self.indent }
+
+    /// Adds a continuation line.
+    fn push(&mut self, line: Text<'a>) { self.lines.push(line); }
+
+    /// Returns whether the step's own condition lets it run.
+    fn executes(&self) -> bool { !self.lines.iter().any(|line| blocks(line.key_text())) }
+
+    /// Records the step's `run:` and `uses:` values, skipping block bodies.
+    fn record_into(&self, commands: &mut Vec<String>, uses: &mut Vec<String>) {
+        let mut scalar: Option<usize> = None;
+        for line in &self.lines {
+            if scalar.is_some_and(|open| line.indent() > open) {
+                continue;
+            }
+            scalar = line.opens_block_scalar().then_some(line.indent());
+            record_line(*line, commands, uses);
+        }
+    }
+}
+
+/// One workflow job: its `if:` and the steps it runs.
+///
+/// The job is buffered because GitHub accepts a job's `if:` after its `steps:`,
+/// where a streaming reader would already have credited every step.
+struct Job<'a> {
+    /// Every line of the job body, the key line first.
+    lines: Vec<Text<'a>>,
+}
+
+impl<'a> Job<'a> {
+    /// Starts a job at its two-space key line.
+    fn new(first: Text<'a>) -> Self { Self { lines: vec![first] } }
+
+    /// Returns whether the line belongs to this job rather than starting one.
+    fn accepts(line: Text<'a>) -> bool { line.starts_step() || line.indent() > 2 }
+
+    /// Adds a line of the job body.
+    fn push(&mut self, line: Text<'a>) { self.lines.push(line); }
+
+    /// Returns whether the job's own condition lets it run.
+    ///
+    /// Only lines outside every step are considered: an `if:` inside a step
+    /// conditions that step, which its own `executes` judges.
+    fn executes(&self) -> bool {
+        let mut step_indent: Option<usize> = None;
+        for line in &self.lines {
+            if line.starts_step() {
+                step_indent = Some(line.indent());
+                continue;
+            }
+            step_indent = step_indent.filter(|open| line.indent() > *open);
+            if step_indent.is_none() && blocks(line.key_text()) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Records the values of every step that executes.
+    fn record_into(&self, commands: &mut Vec<String>, uses: &mut Vec<String>) {
+        for step in self.steps() {
+            if step.executes() {
+                step.record_into(commands, uses);
+            }
+        }
+    }
+
+    /// Returns the steps of the job, in order.
+    fn steps(&self) -> Vec<Step<'a>> {
+        let mut steps = Vec::new();
+        let mut current: Option<Step<'a>> = None;
+        for raw in &self.lines {
+            let line = *raw;
+            match &mut current {
+                Some(held) if held.accepts(line) => held.push(line),
+                held => {
+                    steps.extend(held.take());
+                    current = line.starts_step().then(|| Step::new(line));
+                }
+            }
+        }
+        steps.extend(current);
+        steps
+    }
+}
+
+/// Returns the workflow's jobs, in order.
+///
+/// A two-space key that is not a step opens a job; anything else is
+/// workflow-level text, which runs nothing.
+fn jobs(text: &str) -> Vec<Job<'_>> {
+    let mut jobs = Vec::new();
+    let mut current: Option<Job<'_>> = None;
+    for raw in text.lines() {
+        let line = Text(raw);
+        match &mut current {
+            Some(held) if Job::accepts(line) => held.push(line),
+            held => {
+                jobs.extend(held.take());
+                current = (line.indent() == 2 && !line.starts_step()).then(|| Job::new(line));
+            }
+        }
+    }
+    jobs.extend(current);
+    jobs
 }
 
 /// A GitHub Actions workflow, read as steps rather than as text.
 pub struct Workflow {
     /// The text, kept for trigger filters.
     text: String,
-    /// The `run:` commands of every step, comments and names excluded.
+    /// The `run:` commands of every step that executes, names excluded.
     commands: Vec<String>,
-    /// The `uses:` references of every step.
+    /// The `uses:` references of every step that executes.
     uses: Vec<String>,
 }
 
 impl Workflow {
     /// Parses workflow text.
     ///
-    /// Only `run:` and `uses:` values are collected. A step's `name:` or a
-    /// comment is never a command, so `name: make verus` proves nothing.
+    /// Only `run:` and `uses:` values of a step that executes are collected. A
+    /// step's `name:`, a comment, or a `run:` embedded in a block-scalar body is
+    /// never a command, so none of them proves the proof runs.
     pub fn new(text: String) -> Self {
         let mut commands = Vec::new();
         let mut uses = Vec::new();
-        let mut state = Walk::default();
-        for line in text.lines() {
-            let current = Text(line);
-            state.observe(current);
-            if state.executes() {
-                record(&mut commands, &mut uses, line);
+        for job in jobs(&text) {
+            if job.executes() {
+                job.record_into(&mut commands, &mut uses);
             }
         }
         Self {
@@ -196,54 +279,10 @@ impl Workflow {
 
     /// Returns the `paths:` entries of a trigger.
     ///
-    /// The reader is deliberately narrow: it reads the run of `- '...'` items
-    /// that follows a `paths:` key inside the named top-level trigger, the only
-    /// form this repository uses for a filter.
+    /// The scan lives in the path module, so the filter grammar and the step
+    /// grammar stay separate concerns.
     pub fn paths(&self, trigger: Trigger) -> Vec<&str> {
-        let head = format!("{}:", trigger.name());
-        self.text
-            .lines()
-            .filter(|line| {
-                let trimmed = line.trim();
-                !trimmed.is_empty() && !trimmed.starts_with('#')
-            })
-            .scan(Scan::Outside, |scan, line| {
-                let (next, entry) = Text(line).advance(*scan, &head);
-                *scan = next;
-                Some(entry)
-            })
-            .flatten()
-            .collect()
-    }
-}
-
-/// The scan position while reading one trigger's `paths:` list.
-#[derive(Clone, Copy, PartialEq)]
-enum Scan {
-    /// Before the named trigger.
-    Outside,
-    /// Inside the named trigger, before its `paths:` key.
-    InTrigger,
-    /// Inside that trigger's `paths:` sequence.
-    InPaths,
-}
-
-/// A trigger whose path filters the wiring contract checks.
-#[derive(Clone, Copy)]
-pub enum Trigger {
-    /// The `pull_request` trigger.
-    PullRequest,
-    /// The `push` trigger.
-    Push,
-}
-
-impl Trigger {
-    /// Returns the trigger's name as the workflow spells it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::PullRequest => "pull_request",
-            Self::Push => "push",
-        }
+        crate::paths::entries(&self.text, trigger)
     }
 }
 
@@ -265,13 +304,27 @@ impl Word<'_> {
     /// Returns whether the word is a Make option that only prints the recipe.
     ///
     /// `-n`, `--just-print`, `--dry-run`, `--recon`, and `-q`/`--question` all
-    /// stop Make from executing the target.
+    /// stop Make from executing the target. Make also accepts these bundled with
+    /// other single-letter flags, so `-sn`, `-nq`, and `-kn` suppress just as
+    /// surely as `-n` alone: every letter of a short-option cluster counts.
     fn suppresses_execution(self) -> bool {
-        matches!(
+        if matches!(
             self.0,
-            "-n" | "--just-print" | "--dry-run" | "--recon" | "-q" | "--question"
-        )
+            "--just-print" | "--dry-run" | "--recon" | "--question"
+        ) {
+            return true;
+        }
+        // A short cluster such as `-sn` holds `s` (silent) and `n` (dry run);
+        // only `n` and `q` stop execution, so every letter is inspected.
+        self.0
+            .strip_prefix('-')
+            .filter(|flags| !flags.starts_with('-'))
+            .is_some_and(|flags| flags.chars().any(|letter| matches!(letter, 'n' | 'q')))
     }
+
+    /// Returns whether the word separates shell commands, so what follows is a
+    /// second command whose failure the first line may mask.
+    fn is_separator(self) -> bool { matches!(self.0, "||" | "&&" | "|" | ";" | "&") }
 }
 
 /// A shell command line, split into words.
@@ -290,19 +343,25 @@ impl<'a> Command<'a> {
             .collect()
     }
 
-    /// Returns whether the command invokes `make` on `target`.
+    /// Returns whether the command invokes `make` on `target` as its own act.
     ///
     /// The words are compared, so `echo make verus` prints the call without
     /// making it and does not count: every word before `make` must be an option
-    /// or a `NAME=value` assignment.
+    /// or a `NAME=value` assignment. A shell separator makes the call one
+    /// command among several, where `make verus || true` masks a failed proof,
+    /// so a line carrying one is not evidence either. `-n`, `--dry-run` and
+    /// their short-option clusters only print the recipe, so they do not count.
     pub fn invokes_make(self, target: &str) -> bool {
         let words = self.words();
+        if words.iter().any(|word| word.is_separator()) {
+            return false;
+        }
         let Some(at) = words.iter().position(|word| word.0 == "make") else {
             return false;
         };
         let prefix_is_shell_free = words.iter().take(at).all(|word| word.is_prefix());
-        // `-n`/`--dry-run` and friends only print the recipe, so the proof would
-        // not run. They may appear before or after the target.
+        // `make verus -sn` and `make -sn verus` both suppress, so every word is
+        // inspected rather than only those after the target.
         let executes = !words.iter().any(|word| word.suppresses_execution());
         prefix_is_shell_free && executes && words.get(at + 1).is_some_and(|next| next.0 == target)
     }

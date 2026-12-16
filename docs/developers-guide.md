@@ -955,11 +955,31 @@ further setup. Continuous integration installs Z3 separately through the pinned
 The version and archive-digest pins live in `tools/verus/VERSION` and
 `tools/verus/SHA256SUMS`; bump them together after confirming that the existing
 proofs verify under the new release. Installation, download, and checksum logic
-belong to `rust-prover-tools` and the shared action. This repository therefore
-carries no installer script and no test of prover installation: concordat's
-`rust-prover-tooling` rule (PT-001 to PT-006) audits the pins and the workflow
-wiring, and a test that pinned their text would break on a reformat instead of
-proving behaviour.
+belong to `rust-prover-tools` and the shared action, so this repository carries
+no installer script. Concordat's `rust-prover-tooling` rule (PT-001 to PT-006)
+audits the pins and the workflow wiring.
+
+`make test` also runs `tests/verus_wiring.rs`, a contract test that holds the
+wiring between a merged change and an unrun proof. It parses the real `Makefile`
+and `.github/workflows/proofs.yml` through the readers under
+`tests/verus_wiring/` and checks that the proof runs and re-runs:
+
+- `PROVER_TOOLS_SOURCE` pins a full commit revision, not a branch, tag, or
+  shortened name.
+- `VERUS_FLAGS` passes a `--proof-file` value under `verus/`.
+- The `verus` target's recipe, as Make would run it, invokes `verus run`
+  through the `prover-tools` CLI, rather than printing the call or running a
+  suppression flag such as `-n`.
+- The workflow's proof step runs `make verus` as a step command, and the
+  prover is installed through the pinned `install-prover-tools` action at a
+  commit revision.
+- Both the `pull_request` and `push` triggers list every watched path and no
+  later `!` filter excludes one or a subpath of one.
+
+The same validator runs over fixed fixtures and generated property cases, so a
+fixture and the real check share one definition of "wired". The test does not
+assert the pinned literals themselves: a bump must stay possible without a test
+edit, which is why a reformat or a version change does not break it.
 
 `make verus` is deliberately outside `make all`, `make test`, `make lint`, and
 the pull-request build gate. `.github/workflows/proofs.yml` runs it on a change
