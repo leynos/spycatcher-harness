@@ -68,27 +68,23 @@ fn the_validator_accepts_the_good_wiring() {
         gates, None,
         "the validator rejected the good gates: {gates:?}"
     );
+}
 
-    // A value continued across three physical lines is one value to Make, and
-    // the reader must join all of it. The intermediate `--proof-file` line
-    // carries its own marker, so a reader that drops a marker stops there.
-    let three_lines = GOOD_MAKEFILE.replace(
+/// A continued `VERUS_FLAGS` is one value to Make, whether it spans two
+/// physical lines or three, so both forms must validate.
+#[rstest]
+#[case::two_lines("VERUS_FLAGS ?= --proof-file \\\n\tverus/smoke/main.rs\n")]
+#[case::three_lines("VERUS_FLAGS ?= \\\n\t--proof-file \\\n\tverus/smoke/main.rs\n")]
+fn a_continued_value_is_joined(#[case] replacement: &str) {
+    let makefile = GOOD_MAKEFILE.replace(
         "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
-        "VERUS_FLAGS ?= \\\n\t--proof-file \\\n\tverus/smoke/main.rs\n",
+        replacement,
     );
-    let joined = wiring_problem(&Wiring::new(three_lines, GOOD_WORKFLOW.to_owned()));
+    let problem = wiring_problem(&Wiring::new(makefile, GOOD_WORKFLOW.to_owned()));
     assert_eq!(
-        joined, None,
-        "a three-line VERUS_FLAGS was not joined: {joined:?}"
+        problem, None,
+        "a continued VERUS_FLAGS was not joined: {problem:?}"
     );
-
-    // The two-line form must keep working as its own case.
-    let two_lines = GOOD_MAKEFILE.replace(
-        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
-        "VERUS_FLAGS ?= --proof-file \\\n\tverus/smoke/main.rs\n",
-    );
-    let two = wiring_problem(&Wiring::new(two_lines, GOOD_WORKFLOW.to_owned()));
-    assert_eq!(two, None, "a two-line VERUS_FLAGS was not joined: {two:?}");
 }
 
 /// Each fixture neuters one part of the wiring in one way, and the validator
@@ -211,6 +207,30 @@ fn the_validator_accepts_the_good_wiring() {
         "org/some-action@46fdc68"
     ),
     "installs no pinned prover"
+)]
+#[case::compound_false_condition(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - if: false && github.event_name == 'push'\n        run: make verus\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::disabled_job(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "jobs:\n  verus:\n",
+        "jobs:\n  verus:\n    if: false\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::later_disabled_job(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "jobs:\n  verus:\n",
+        "jobs:\n  first:\n    steps:\n      - run: echo ready\n  verus:\n    if: false\n"
+    ),
+    "never runs `make verus`"
 )]
 #[case::disabled_proof_step(
     GOOD_MAKEFILE.to_owned(),

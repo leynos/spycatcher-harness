@@ -71,19 +71,18 @@ fn record(commands: &mut Vec<String>, uses: &mut Vec<String>, line: &str) {
     }
 }
 
-/// Returns whether a condition line disables the step or job it belongs to.
+/// Returns whether a condition is exactly true, so the step always runs.
 ///
-/// GitHub skips a step whose `if:` is constant-false, and a step under a job
-/// that is skipped never runs. Only the forms this repository would plausibly
-/// write are recognised; anything else is treated as enabled.
-fn disabled(line: &str) -> bool {
-    let value = line
+/// Everything else — `false`, a compound expression, a context check — can keep
+/// the step from running, so a proof step carrying one is not evidence.
+fn is_true(condition: &str) -> bool {
+    let value = condition
         .trim()
         .strip_prefix("if:")
-        .unwrap_or(line)
+        .unwrap_or(condition)
         .trim()
         .trim_matches(['"', '\'']);
-    matches!(value, "false" | "${{ false }}" | "0" | "null")
+    matches!(value, "true" | "${{ true }}")
 }
 
 /// A step key whose value names something the workflow would execute.
@@ -96,41 +95,49 @@ enum StepValue<'a> {
 
 /// The running condition of the workflow while its steps are read.
 ///
-/// GitHub skips a step whose `if:` is constant-false, and every step under a
-/// skipped job is skipped too, so both conditions are tracked together.
+/// A line at job-key indent (two spaces, not a step) starts a new job and resets
+/// the step state. GitHub skips a step whose `if:` is constant-false, and every
+/// step under a skipped job is skipped too, so both are tracked.
 #[derive(Default)]
 struct Walk {
     /// Whether the reader is inside a step's block.
     in_step: bool,
-    /// Whether the current step is disabled.
-    step_off: bool,
-    /// Whether the enclosing job is disabled.
-    job_off: bool,
+    /// Whether the current step is disabled, or carries any other condition.
+    step_blocked: bool,
+    /// Whether the enclosing job is disabled, or carries any other condition.
+    job_blocked: bool,
 }
 
 impl Walk {
     /// Updates the state from one line, before its value is recorded.
     fn observe(&mut self, line: Text<'_>) {
         let key = line.key_text();
-        // `key_text` already strips a leading `- `, so the raw line decides
-        // whether a new step begins.
+        // A two-space key is a job or trigger key: a new job begins here.
+        if line.indent() == 2 && !line.starts_step() {
+            self.in_step = false;
+            self.step_blocked = false;
+            self.job_blocked = key.starts_with("if:") && !is_true(key);
+            return;
+        }
         if line.starts_step() {
             self.in_step = true;
-            self.step_off = disabled(key);
+            // A proof or installer step must be unconditional, or exactly
+            // `true`; any other condition can keep it from running.
+            self.step_blocked = key.starts_with("if:") && !is_true(key);
             return;
         }
         if !key.starts_with("if:") {
             return;
         }
         if self.in_step {
-            self.step_off |= disabled(key);
+            self.step_blocked |= !is_true(key);
         } else {
-            self.job_off |= disabled(key);
+            self.job_blocked |= !is_true(key);
         }
     }
 
     /// Returns whether a value on this line would execute.
-    fn executes(&self) -> bool { !(self.step_off || self.job_off) }
+    fn executes(&self) -> bool { !(self.step_blocked || self.job_blocked) }
 }
 
 /// A GitHub Actions workflow, read as steps rather than as text.
@@ -168,8 +175,9 @@ impl Workflow {
 
     /// Returns whether a step's `run:` command invokes `make` with a target.
     ///
-    /// The command is split into shell words, so `echo make verus` does not
-    /// count while `make verus` and `make -C . verus` do.
+    /// The command is split into shell words and the word after `make` must be
+    /// the target, so `echo make verus` and `make -C . verus` do not count.
+    /// This repository's step is a plain `make verus`.
     pub fn runs_make(&self, target: &str) -> bool {
         self.commands
             .iter()
