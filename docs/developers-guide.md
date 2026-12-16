@@ -960,8 +960,8 @@ no installer script. Concordat's `rust-prover-tooling` rule (PT-001 to PT-006)
 audits the pins and the workflow wiring.
 
 `make test` also runs `tests/verus_wiring.rs`, a contract test that holds the
-wiring between a merged change and an unrun proof. It parses the real `Makefile`
-and `.github/workflows/proofs.yml` through the readers under
+wiring between a merged change and an unrun proof. It parses the real
+`Makefile` and `.github/workflows/proofs.yml` through the readers under
 `tests/verus_wiring/` and checks that the proof runs and re-runs:
 
 - `PROVER_TOOLS_SOURCE` pins a full commit revision, not a branch, tag, or
