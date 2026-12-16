@@ -194,6 +194,9 @@ See [documentation contents](contents.md) for the full documentation map.
   - Success criteria:
     - [ ] `verify` checks schema version, ordering, hash recomputation, and
           required redaction policies.
+    - [ ] Redaction covers `raw_transcript` as well as `events`. `verify` fails
+          if the raw bytes violate a required redaction policy even when the
+          parsed events have been scrubbed.
     - [ ] Verification failures provide machine-readable and human-readable
           output suitable for CI annotations.
     - [ ] Verification exits non-zero on any failure class.

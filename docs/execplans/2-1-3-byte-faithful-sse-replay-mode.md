@@ -304,8 +304,8 @@ file-level plan in `Plan of work`.
   mode replays unredacted or stale bytes. Severity: medium. Likelihood: medium.
   Mitigation: the start-up consistency warning; users' guide states that
   `raw_transcript` is authoritative in raw mode; the design document's risks
-  section ties redaction of `raw_transcript` to the `verify` task (`2.2.1`); a
-  roadmap amendment is proposed for the user's decision.
+  section ties redaction of `raw_transcript` to the `verify` task (`2.2.1`).
+  Its success criteria now cover both representations.
 - Risk: the Python client check needs network access to fetch `openai` and its
   dependencies on first run, and a transitive release could break it. Severity:
   low. Likelihood: medium. Mitigation: it runs from a dedicated
@@ -337,6 +337,8 @@ file-level plan in `Plan of work`.
 - [x] (2026-11-15 17:45Z) Community-of-experts design review (structure and
   contracts; failure modes and operations; verification and test strategy; SSE
   clients and alternatives) applied; see `Decision log` D10 to D18.
+- [x] (2026-12-16 18:45Z) The user confirmed Verus in `EP-M4` and approved
+  the redaction criterion added to roadmap item `2.2.1`.
 - [ ] Plan approved by the user.
 - [ ] `EP-M0` feasibility probe.
 - [ ] `EP-M1` raw-transcript replay in the library, with the frame kernel.
@@ -438,9 +440,8 @@ file-level plan in `Plan of work`.
   exhaustive check covers every local pattern but cannot exclude
   length-dependent scanner bugs. Rejected: Kani (bounded, and needs tooling of
   similar cost); Verus over a spec mirror (proves nothing about production
-  code); dropping Verus entirely (recommended by one reviewer as cheaper; kept
-  because the request asks for Verus where warranted and the kernel is the
-  warranted case; the user may choose to drop `EP-M4` at approval).
+  code); dropping Verus entirely (the user confirmed the unbounded proof for
+  the production kernel).
 - D8. Decision: representative clients are `eventsource-stream` 0.2.3
   (in-process, part of `make test`) and the official OpenAI Python SDK (via a
   `uv` script driven by an ignored Rust test, run by `make test-sse-clients` in
@@ -1378,9 +1379,8 @@ Requirements: `GAP-DOCS-DEFERRAL`; documentation of all requirements.
   exhaustive small-scope test, and `make test-sse-clients`.
 - `docs/contents.md`: add both ADRs.
 - `docs/roadmap.md`: tick the three success criteria and mark `2.1.3` done
-  only after every acceptance item below passes. Propose (in the pull request,
-  for the user's decision) adding `raw_transcript` redaction to task `2.2.1`'s
-  success criteria; do not edit `2.2.1` without approval.
+  only after every acceptance item below passes. Leave the redaction criterion
+  under `2.2.1` unchecked until `verify` enforces it.
 
 Search for stale claims with
 `rg -n "2\.1\.3|byte-faithful|not byte" docs --glob '!docs/execplans/**'`.
@@ -1528,7 +1528,7 @@ requests (D12); wrong error key and stale message (D16); `replay_tests/mod.rs`
 cannot absorb new code (preparatory refactor); kernel `dead_code` at an
 intermediate milestone (D10); and an unsafe client oracle (D11, D13). The
 strongest alternative offered was to drop Verus in favour of the exhaustive
-check alone; it is kept for the user's decision (D7).
+check alone. The user chose to retain Verus (D7).
 
 Probe, red, green, and negative-control transcripts are added here during
 implementation.
@@ -1605,3 +1605,5 @@ No runtime dependency changes.
   cover the added evidence. Remaining work is unchanged in scope except for the
   start-up consistency check (new) and the binary byte test (replaced by wiring
   tests).
+- 2026-12-16: retained the Verus milestone and recorded the approved
+  `raw_transcript` redaction requirement in roadmap item `2.2.1`.
