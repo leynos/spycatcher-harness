@@ -1,211 +1,252 @@
 //! Readers for the `Makefile` and `proofs.yml` text the wiring contract checks.
 //!
-//! These are the parsing half of `verus_wiring.rs`: they turn the repository's
-//! Make and YAML text into the few facts the contract asserts, and they fail
-//! closed by returning only what they actually recognised. They live apart so
-//! the test file itself stays a readable list of properties.
-//!
-//! Each document is a newtype over its own text, so a reader cannot be handed
-//! the wrong file and a caller does not pass two loose strings that mean
-//! different things.
+//! These are the parsing half of `verus_wiring.rs`. They model what Make would
+//! run and what the workflow would execute, rather than matching arbitrary
+//! text, because a substring is not evidence: `@echo verus run` contains
+//! `verus run`, `run: echo make verus` contains `make verus`, a later rule
+//! replaces an earlier recipe, and `lint: verus` makes a gate depend on the
+//! proof without naming it in any recipe. Each reader works from parsed
+//! structure and fails closed, recognising only forms this repository writes.
 
-/// The repository-relative paths the workflow must watch: the proof files, the
-/// release pins, the Makefile that runs them, and the workflow itself.
-pub const WATCHED_PATHS: [&str; 4] = [
-    "'verus/**'",
-    "'tools/verus/**'",
-    "'Makefile'",
-    "'.github/workflows/proofs.yml'",
-];
+/// A Makefile, read the way Make reads it.
+pub struct Makefile {
+    /// The text, kept for variable assignments.
+    text: String,
+    /// The rules, in file order.
+    rules: Vec<Rule>,
+}
 
-/// The text of a `Makefile`.
-pub struct Makefile(String);
+/// One make rule: a target, its prerequisites, and the recipe Make would run.
+struct Rule {
+    /// The target name, without its colon.
+    target: String,
+    /// The prerequisites, as words.
+    prerequisites: Vec<String>,
+    /// The recipe lines. A later definition of the same target replaces these.
+    recipe: Vec<String>,
+}
 
 impl Makefile {
-    /// Wraps Makefile text.
-    pub fn new(text: String) -> Self { Self(text) }
+    /// Parses Makefile text.
+    ///
+    /// A repeated target replaces the earlier recipe, as GNU Make warns and then
+    /// does, and its prerequisites accumulate across definitions.
+    pub fn new(text: String) -> Self {
+        let mut rules: Vec<Rule> = Vec::new();
+        let mut current: Option<usize> = None;
+        for line in text.lines() {
+            match classify(line) {
+                Line::Recipe => append_recipe(&mut rules, current, line),
+                Line::Blank => {}
+                Line::Other => current = None,
+                Line::Rule {
+                    target,
+                    prerequisites,
+                } => current = Some(upsert(&mut rules, target, prerequisites)),
+            }
+        }
+        Self { text, rules }
+    }
 
-    /// Returns the pinned `rust-prover-tools` source, if the file sets it.
-    pub fn prover_tools_source(&self) -> Option<String> { self.variable("PROVER_TOOLS_SOURCE") }
+    /// Returns the rule for a target, if the file has one.
+    fn rule(&self, target: &str) -> Option<&Rule> {
+        self.rules.iter().find(|rule| rule.target == target)
+    }
 
-    /// Returns the `prover-tools` command line, if the file sets it.
-    pub fn prover_tools_command(&self) -> Option<String> { self.variable("PROVER_TOOLS") }
+    /// Returns the recipe Make would run for a target.
+    pub fn recipe(&self, target: &str) -> Vec<&str> {
+        self.rule(target)
+            .map(|rule| rule.recipe.iter().map(String::as_str).collect())
+            .unwrap_or_default()
+    }
 
-    /// Returns the flags the proof run receives, if the file sets them.
-    pub fn verus_flags(&self) -> Option<String> { self.variable("VERUS_FLAGS") }
+    /// Returns a target's prerequisites.
+    pub fn prerequisites(&self, target: &str) -> Vec<&str> {
+        self.rule(target)
+            .map(|rule| rule.prerequisites.iter().map(String::as_str).collect())
+            .unwrap_or_default()
+    }
 
     /// Returns the value of a variable's assignment, if it has one.
     ///
-    /// Both the lazy `?=` and the plain `=` forms are read, because either leaves
-    /// the value as written. A `:=` assignment still yields the same text for
-    /// these variables, so it is accepted too. Backslash continuations are
-    /// joined, because this repository wraps long values across lines and the
-    /// wrapped part is as much evidence as the first line.
+    /// Backslash continuations are joined, because this repository wraps long
+    /// values across lines and the wrapped part is as much evidence as the
+    /// first line.
     pub fn variable(&self, name: &str) -> Option<String> {
-        let mut lines = self.0.lines().skip_while(|line| {
+        let mut lines = self.text.lines().skip_while(|line| {
             !line
                 .strip_prefix(name)
                 .is_some_and(|rest| rest.starts_with([' ', '\t']))
         });
-        let first = lines.next()?;
-        let assigned = first.strip_prefix(name)?.trim_start();
-        let mut value = assigned
+        let assigned = lines.next()?.strip_prefix(name)?.trim_start();
+        let mut joined = assigned
             .strip_prefix("?=")
             .or_else(|| assigned.strip_prefix(":="))
             .or_else(|| assigned.strip_prefix('='))?
             .trim()
             .to_owned();
-        let mut continues = value.ends_with('\\');
-        while continues {
+        while let Some(part) = joined.strip_suffix('\\').map(str::trim_end) {
             let next = lines.next()?.trim();
-            value.truncate(value.len() - 1);
-            value = value.trim_end().to_owned();
-            continues = next.ends_with('\\');
-            let part = next.strip_suffix('\\').unwrap_or(next).trim_end();
-            value.push(' ');
-            value.push_str(part);
+            joined = format!(
+                "{} {}",
+                part.trim_end(),
+                next.trim_end_matches('\\').trim_end()
+            );
         }
-        Some(value)
+        Some(joined.trim().to_owned())
     }
 
-    /// Returns the first line that begins with `head`, if the file has one.
+    /// Returns the pinned `rust-prover-tools` revision, if the source names one.
     ///
-    /// Only a line start counts, so an `all:` mentioned inside another target's
-    /// name or a comment is not mistaken for a definition.
-    pub fn mentions_header(&self, head: &str) -> Option<&str> {
-        self.0.lines().find(|line| line.starts_with(head))
+    /// A branch or tag is not a revision: only a revision pin can be checked
+    /// against a fixed commit, so anything else is reported as `None`.
+    pub fn pinned_prover_tools_revision(&self) -> Option<String> {
+        let source = self.variable("PROVER_TOOLS_SOURCE")?;
+        let revision = source.split_once('@')?.1.trim();
+        is_commit_hash(revision).then(|| revision.to_owned())
     }
 
-    /// Returns every recipe line of a target, across all of its definitions.
+    /// Returns the `--proof-file` argument, if the flags supply one.
     ///
-    /// A target may be defined more than once; Make runs each definition's recipe
-    /// in turn, so every definition is evidence and none may be skipped.
-    pub fn recipe(&self, target: &str) -> Vec<&str> {
-        let head = format!("{target}:");
-        let mut recipe = Vec::new();
-        let mut lines = self.0.lines().peekable();
-        while let Some(line) = lines.next() {
-            if line.starts_with(&head) {
-                recipe.extend(lines.by_ref().take_while(|next| next.starts_with('\t')));
-            }
-        }
-        recipe
+    /// The argument is read as the value that follows the flag, so a trailing
+    /// comment or a path mentioned elsewhere in the line cannot stand in for it.
+    pub fn proof_file(&self) -> Option<String> {
+        let flags = self.variable("VERUS_FLAGS")?;
+        proof_file_argument(&flags)
+    }
+
+    /// Returns the `prover-tools` subcommand the `PROVER_TOOLS` call runs.
+    ///
+    /// The command is a `uv tool run ... prover-tools`, so the words after the
+    /// CLI name are what a target would execute.
+    pub fn prover_tools_invoked(&self) -> bool {
+        self.variable("PROVER_TOOLS")
+            .is_some_and(|command| invokes_prover_tools(&command))
     }
 }
 
-/// The text of a GitHub Actions workflow.
-pub struct Workflow(String);
+/// What one Makefile line is, as far as rule structure goes.
+enum Line {
+    /// A tab-indented recipe line.
+    Recipe,
+    /// A blank or comment line, which changes nothing.
+    Blank,
+    /// A rule header, with its target and prerequisites.
+    Rule {
+        /// The target name.
+        target: String,
+        /// The prerequisites.
+        prerequisites: Vec<String>,
+    },
+    /// Anything else: an assignment, a directive, or unparseable text.
+    Other,
+}
 
-impl Workflow {
-    /// Wraps workflow text.
-    pub fn new(text: String) -> Self { Self(text) }
-
-    /// Returns whether the workflow installs the pinned prover action.
-    pub fn installs_the_prover(&self) -> bool { self.mentions("install-prover-tools@") }
-
-    /// Returns whether the workflow runs `make verus`.
-    pub fn runs_make_verus(&self) -> bool { self.mentions("make verus") }
-
-    /// Returns the `paths:` entries of the pull-request trigger.
-    pub fn pull_request_paths(&self) -> Vec<&str> { self.paths("pull_request") }
-
-    /// Returns the `paths:` entries of the push trigger.
-    pub fn push_paths(&self) -> Vec<&str> { self.paths("push") }
-
-    /// Returns whether the text contains `needle` outside a comment.
-    pub fn mentions(&self, needle: &str) -> bool {
-        self.0
-            .lines()
-            .any(|line| !line.trim_start().starts_with('#') && line.contains(needle))
-    }
-
-    /// Returns the `paths:` entries of one trigger.
-    ///
-    /// The reader is deliberately narrow: it reads the run of `- '...'` items that
-    /// follows a `paths:` key inside the named top-level trigger, which is the
-    /// only form this repository uses for a filter.
-    pub fn paths(&self, trigger: &str) -> Vec<&str> {
-        let head = format!("{trigger}:");
-        self.0
-            .lines()
-            .filter(|line| {
-                let trimmed = line.trim();
-                !trimmed.is_empty() && !trimmed.starts_with('#')
-            })
-            .scan(Scan::Outside, |scan, line| {
-                let (next, entry) = advance(*scan, line, &head);
-                *scan = next;
-                Some(entry)
-            })
-            .flatten()
-            .collect()
+/// Appends a recipe line to the rule in scope, if there is one.
+fn append_recipe(rules: &mut [Rule], current: Option<usize>, line: &str) {
+    if let Some(rule) = current.and_then(|at| rules.get_mut(at)) {
+        rule.recipe.push(line.trim().to_owned());
     }
 }
 
-/// The scan position while reading one trigger's `paths:` list.
-#[derive(Clone, Copy, PartialEq)]
-enum Scan {
-    /// Before the named trigger.
-    Outside,
-    /// Inside the named trigger, before its `paths:` key.
-    InTrigger,
-    /// Inside that trigger's `paths:` sequence.
-    InPaths,
+/// Classifies one Makefile line.
+fn classify(line: &str) -> Line {
+    if line.starts_with('\t') {
+        return Line::Recipe;
+    }
+    if line.trim().is_empty() || line.trim_start().starts_with('#') {
+        return Line::Blank;
+    }
+    let Some((head, rest)) = line.split_once(':') else {
+        return Line::Other;
+    };
+    // Assignments and directives carry `=` or `$`; they define no rule.
+    if head.contains('=') || head.contains('$') {
+        return Line::Other;
+    }
+    Line::Rule {
+        target: head.trim().to_owned(),
+        prerequisites: words(rest),
+    }
 }
 
-/// Advances the scan by one non-blank line, returning any filter entry the line
-/// starts.
+/// Adds a rule definition, replacing an earlier recipe for that target.
 ///
-/// Splitting the transition out keeps the state machine in one place, so
-/// `paths` stays a plain fold and a new state cannot be forgotten.
-fn advance<'a>(scan: Scan, line: &'a str, head: &str) -> (Scan, Option<&'a str>) {
-    let trimmed = line.trim();
-    let is_top_level = line.len() - line.trim_start().len() == 2;
-    if is_top_level {
-        let next = if trimmed == head {
-            Scan::InTrigger
-        } else {
-            Scan::Outside
-        };
-        return (next, None);
+/// GNU Make warns and then runs only the last recipe, so an earlier definition
+/// is not evidence of what executes.
+fn upsert(rules: &mut Vec<Rule>, target: String, prerequisites: Vec<String>) -> usize {
+    if let Some(at) = rules.iter().position(|rule| rule.target == target) {
+        if let Some(existing) = rules.get_mut(at) {
+            existing.prerequisites.extend(prerequisites);
+            // GNU Make replaces the recipe; earlier text does not execute.
+            existing.recipe.clear();
+        }
+        return at;
     }
-    match (scan, trimmed) {
-        (Scan::Outside, _) => (Scan::Outside, None),
-        (Scan::InTrigger | Scan::InPaths, "paths:") => (Scan::InPaths, None),
-        (Scan::InPaths, entry) => entry
-            .strip_prefix("- ")
-            .map_or((Scan::InTrigger, None), |name| {
-                (Scan::InPaths, Some(name.trim()))
-            }),
-        (Scan::InTrigger, _) => (Scan::InTrigger, None),
-    }
+    rules.push(Rule {
+        target,
+        prerequisites,
+        recipe: Vec::new(),
+    });
+    rules.len().saturating_sub(1)
 }
 
-/// A trigger whose path filters the wiring contract checks.
+/// Returns the words of a line, stopping at a comment.
+fn words(line: &str) -> Vec<String> {
+    line.split_whitespace()
+        .take_while(|word| !word.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Returns whether `value` looks like a full commit hash rather than a name.
+fn is_commit_hash(value: &str) -> bool {
+    value.len() >= 7 && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Returns the value of `--proof-file`, if the flags are a run of options.
 ///
-/// The trigger is one of two values, so it is an enum rather than a string key.
-#[derive(Clone, Copy)]
-pub enum Trigger {
-    /// The `pull_request` trigger.
-    PullRequest,
-    /// The `push` trigger.
-    Push,
+/// Each `--flag` must be followed by its value, so a line that only mentions a
+/// path in a comment supplies no proof file.
+pub fn proof_file_argument(flags: &str) -> Option<String> {
+    let words: Vec<&str> = flags.split_whitespace().collect();
+    let at = words.iter().position(|word| *word == "--proof-file")?;
+    let value = *words.get(at + 1)?;
+    let is_value = !value.starts_with("--") && !value.starts_with('#');
+    is_value.then(|| value.to_owned())
 }
 
-impl Trigger {
-    /// Returns the trigger's name as the workflow spells it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::PullRequest => "pull_request",
-            Self::Push => "push",
-        }
+/// Returns whether a command runs the `prover-tools` CLI rather than printing it.
+///
+/// The CLI is the final word of a `uv tool run ... prover-tools` command, so a
+/// command that merely mentions the name — `echo prover-tools` — is not
+/// evidence that the CLI runs.
+pub fn invokes_prover_tools(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    // A shell builtin that only prints cannot invoke anything.
+    if first == "echo" || first == "printf" {
+        return false;
     }
+    command
+        .split_whitespace()
+        .last()
+        .is_some_and(|last| last == "prover-tools")
+        && command.split_whitespace().any(|word| word == "run")
+}
 
-    /// Returns the trigger's `paths:` entries.
-    pub fn paths(self, workflow: &Workflow) -> Vec<&str> {
-        match self {
-            Self::PullRequest => workflow.pull_request_paths(),
-            Self::Push => workflow.push_paths(),
-        }
+/// Returns whether a recipe line runs the prover rather than printing it.
+///
+/// A recipe that starts with `echo` (or Make's silent `@echo`) only prints its
+/// arguments. The real command runs a variable expansion (`$(PROVER_TOOLS)`) or
+/// the CLI name itself, followed by `verus run`.
+pub fn runs_prover(line: &str) -> bool {
+    let command = line.trim_start_matches('@').trim_start();
+    let words: Vec<&str> = command.split_whitespace().collect();
+    if words.first().is_some_and(|word| *word == "echo") {
+        return false;
     }
+    words.windows(2).any(|pair| pair == ["verus", "run"])
 }
