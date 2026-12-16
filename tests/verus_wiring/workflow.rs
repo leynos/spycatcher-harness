@@ -11,6 +11,9 @@ impl<'a> Text<'a> {
     /// Returns the line without its indent or a leading `- `.
     fn key_text(self) -> &'a str { self.0.trim().trim_start_matches("- ") }
 
+    /// Returns whether the line begins a workflow step.
+    fn starts_step(self) -> bool { self.0.trim_start().starts_with("- ") }
+
     /// Returns the number of leading spaces.
     fn indent(self) -> usize { self.0.len() - self.0.trim_start().len() }
 
@@ -59,12 +62,75 @@ impl<'a> Text<'a> {
     }
 }
 
+/// Records the executable value of a line, if it holds one.
+fn record(commands: &mut Vec<String>, uses: &mut Vec<String>, line: &str) {
+    match Text(line).step_value() {
+        Some(StepValue::Run(command)) => commands.push(command.to_owned()),
+        Some(StepValue::Uses(action)) => uses.push(action.to_owned()),
+        None => {}
+    }
+}
+
+/// Returns whether a condition line disables the step or job it belongs to.
+///
+/// GitHub skips a step whose `if:` is constant-false, and a step under a job
+/// that is skipped never runs. Only the forms this repository would plausibly
+/// write are recognised; anything else is treated as enabled.
+fn disabled(line: &str) -> bool {
+    let value = line
+        .trim()
+        .strip_prefix("if:")
+        .unwrap_or(line)
+        .trim()
+        .trim_matches(['"', '\'']);
+    matches!(value, "false" | "${{ false }}" | "0" | "null")
+}
+
 /// A step key whose value names something the workflow would execute.
 enum StepValue<'a> {
     /// A `run:` command. A block scalar is not a one-line command.
     Run(&'a str),
     /// A `uses:` action reference.
     Uses(&'a str),
+}
+
+/// The running condition of the workflow while its steps are read.
+///
+/// GitHub skips a step whose `if:` is constant-false, and every step under a
+/// skipped job is skipped too, so both conditions are tracked together.
+#[derive(Default)]
+struct Walk {
+    /// Whether the reader is inside a step's block.
+    in_step: bool,
+    /// Whether the current step is disabled.
+    step_off: bool,
+    /// Whether the enclosing job is disabled.
+    job_off: bool,
+}
+
+impl Walk {
+    /// Updates the state from one line, before its value is recorded.
+    fn observe(&mut self, line: Text<'_>) {
+        let key = line.key_text();
+        // `key_text` already strips a leading `- `, so the raw line decides
+        // whether a new step begins.
+        if line.starts_step() {
+            self.in_step = true;
+            self.step_off = disabled(key);
+            return;
+        }
+        if !key.starts_with("if:") {
+            return;
+        }
+        if self.in_step {
+            self.step_off |= disabled(key);
+        } else {
+            self.job_off |= disabled(key);
+        }
+    }
+
+    /// Returns whether a value on this line would execute.
+    fn executes(&self) -> bool { !(self.step_off || self.job_off) }
 }
 
 /// A GitHub Actions workflow, read as steps rather than as text.
@@ -85,11 +151,12 @@ impl Workflow {
     pub fn new(text: String) -> Self {
         let mut commands = Vec::new();
         let mut uses = Vec::new();
+        let mut state = Walk::default();
         for line in text.lines() {
-            match Text(line).step_value() {
-                Some(StepValue::Run(command)) => commands.push(command.to_owned()),
-                Some(StepValue::Uses(action)) => uses.push(action.to_owned()),
-                None => {}
+            let current = Text(line);
+            state.observe(current);
+            if state.executes() {
+                record(&mut commands, &mut uses, line);
             }
         }
         Self {

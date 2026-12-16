@@ -70,16 +70,25 @@ fn the_validator_accepts_the_good_wiring() {
     );
 
     // A value continued across three physical lines is one value to Make, and
-    // the reader must join all of it rather than stopping at the second line.
+    // the reader must join all of it. The intermediate `--proof-file` line
+    // carries its own marker, so a reader that drops a marker stops there.
     let three_lines = GOOD_MAKEFILE.replace(
         "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
-        "VERUS_FLAGS ?= --proof-file \\\n\tverus/smoke/main.rs\n",
+        "VERUS_FLAGS ?= \\\n\t--proof-file \\\n\tverus/smoke/main.rs\n",
     );
     let joined = wiring_problem(&Wiring::new(three_lines, GOOD_WORKFLOW.to_owned()));
     assert_eq!(
         joined, None,
         "a three-line VERUS_FLAGS was not joined: {joined:?}"
     );
+
+    // The two-line form must keep working as its own case.
+    let two_lines = GOOD_MAKEFILE.replace(
+        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
+        "VERUS_FLAGS ?= --proof-file \\\n\tverus/smoke/main.rs\n",
+    );
+    let two = wiring_problem(&Wiring::new(two_lines, GOOD_WORKFLOW.to_owned()));
+    assert_eq!(two, None, "a two-line VERUS_FLAGS was not joined: {two:?}");
 }
 
 /// Each fixture neuters one part of the wiring in one way, and the validator
@@ -200,6 +209,22 @@ fn the_validator_accepts_the_good_wiring() {
     GOOD_WORKFLOW.replace(
         "leynos/shared-actions/.github/actions/install-prover-tools@46fdc68",
         "org/some-action@46fdc68"
+    ),
+    "installs no pinned prover"
+)]
+#[case::disabled_proof_step(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - if: false\n        run: make verus\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::disabled_installer_step(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n",
+        "      - if: false\n        uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n"
     ),
     "installs no pinned prover"
 )]
