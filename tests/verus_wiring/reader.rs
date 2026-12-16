@@ -85,13 +85,14 @@ impl Makefile {
             .or_else(|| assigned.strip_prefix('='))?
             .trim()
             .to_owned();
-        while let Some(part) = joined.strip_suffix('\\').map(str::trim_end) {
+        // A continuation marker must survive into the next iteration, or a
+        // three-line value stops after the second line. GNU Make joins every
+        // continued physical line.
+        while joined.trim_end().ends_with('\\') {
+            let trimmed = joined.trim_end();
+            let without_marker = trimmed.strip_suffix('\\').unwrap_or(trimmed).trim_end();
             let next = lines.next()?.trim();
-            joined = format!(
-                "{} {}",
-                part.trim_end(),
-                next.trim_end_matches('\\').trim_end()
-            );
+            joined = format!("{without_marker} {next}");
         }
         Some(joined.trim().to_owned())
     }

@@ -137,6 +137,9 @@ fn workflow_installs_the_prover(wiring: &Wiring) -> Verdict {
     }
 }
 
+/// Returns a workflow path pattern without its surrounding quotes.
+fn unquote(pattern: &str) -> &str { pattern.trim_matches('\'') }
+
 /// Requires a trigger's filters to be present and to cover every watched path.
 fn trigger_covers(trigger: Trigger, wiring: &Wiring) -> Verdict {
     let name = trigger.name();
@@ -144,12 +147,25 @@ fn trigger_covers(trigger: Trigger, wiring: &Wiring) -> Verdict {
     if filters.is_empty() {
         return Err(format!("the `{name}` trigger has no `paths:` filters"));
     }
-    WATCHED_PATHS
+    if let Some(missing) = WATCHED_PATHS
         .into_iter()
         .find(|wanted| !filters.contains(wanted))
-        .map_or(Ok(()), |missing| {
-            Err(format!("`{name}` path filters omit {missing}"))
+    {
+        return Err(format!("`{name}` path filters omit {missing}"));
+    }
+    // GitHub evaluates the patterns in order, so a later `!pattern` excludes an
+    // earlier match. Every watched path must therefore stay unre-excluded.
+    WATCHED_PATHS
+        .into_iter()
+        .find_map(|wanted| {
+            // A YAML entry is quoted, so the `!` sits inside the quotes.
+            let excluded = filters
+                .iter()
+                .filter_map(|filter| unquote(filter).strip_prefix('!'))
+                .any(|negative| negative == unquote(wanted));
+            excluded.then(|| format!("`{name}` path filters exclude {wanted}"))
         })
+        .map_or(Ok(()), Err)
 }
 
 /// Requires both triggers to watch every path whose change needs a proof run.

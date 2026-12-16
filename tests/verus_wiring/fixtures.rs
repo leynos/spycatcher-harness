@@ -68,6 +68,18 @@ fn the_validator_accepts_the_good_wiring() {
         gates, None,
         "the validator rejected the good gates: {gates:?}"
     );
+
+    // A value continued across three physical lines is one value to Make, and
+    // the reader must join all of it rather than stopping at the second line.
+    let three_lines = GOOD_MAKEFILE.replace(
+        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
+        "VERUS_FLAGS ?= --proof-file \\\n\tverus/smoke/main.rs\n",
+    );
+    let joined = wiring_problem(&Wiring::new(three_lines, GOOD_WORKFLOW.to_owned()));
+    assert_eq!(
+        joined, None,
+        "a three-line VERUS_FLAGS was not joined: {joined:?}"
+    );
 }
 
 /// Each fixture neuters one part of the wiring in one way, and the validator
@@ -188,6 +200,28 @@ fn the_validator_accepts_the_good_wiring() {
     GOOD_WORKFLOW.replace(
         "leynos/shared-actions/.github/actions/install-prover-tools@46fdc68",
         "org/some-action@46fdc68"
+    ),
+    "installs no pinned prover"
+)]
+#[case::negative_filter_excludes_the_proof(
+    // Every positive entry is present, but the later exclusion overrides them.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  push:",
+        "      - '.github/workflows/proofs.yml'\n      - '!verus/**'\n  push:"
+    ),
+    "path filters exclude 'verus/**'"
+)]
+#[case::make_dry_run_only_prints(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make verus --dry-run\n"),
+    "never runs `make verus`"
+)]
+#[case::installer_action_on_a_branch(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "install-prover-tools@46fdc68",
+        "install-prover-tools@main"
     ),
     "installs no pinned prover"
 )]

@@ -112,7 +112,11 @@ impl Workflow {
     /// Returns whether a step runs the pinned prover-install action.
     pub fn installs_the_prover(&self) -> bool {
         const ACTION: &str = "leynos/shared-actions/.github/actions/install-prover-tools@";
-        self.uses.iter().any(|action| action.starts_with(ACTION))
+        self.uses.iter().any(|action| {
+            action.strip_prefix(ACTION).is_some_and(|revision| {
+                revision.len() >= 7 && revision.chars().all(|c| c.is_ascii_hexdigit())
+            })
+        })
     }
 
     /// Returns the `paths:` entries of a trigger.
@@ -182,6 +186,17 @@ impl Word<'_> {
 
     /// Returns whether the word may precede a command without being the command.
     fn is_prefix(self) -> bool { self.0.starts_with('-') || self.is_assignment() }
+
+    /// Returns whether the word is a Make option that only prints the recipe.
+    ///
+    /// `-n`, `--just-print`, `--dry-run`, `--recon`, and `-q`/`--question` all
+    /// stop Make from executing the target.
+    fn suppresses_execution(self) -> bool {
+        matches!(
+            self.0,
+            "-n" | "--just-print" | "--dry-run" | "--recon" | "-q" | "--question"
+        )
+    }
 }
 
 /// A shell command line, split into words.
@@ -211,6 +226,9 @@ impl<'a> Command<'a> {
             return false;
         };
         let prefix_is_shell_free = words.iter().take(at).all(|word| word.is_prefix());
-        prefix_is_shell_free && words.get(at + 1).is_some_and(|next| next.0 == target)
+        // `-n`/`--dry-run` and friends only print the recipe, so the proof would
+        // not run. They may appear before or after the target.
+        let executes = !words.iter().any(|word| word.suppresses_execution());
+        prefix_is_shell_free && executes && words.get(at + 1).is_some_and(|next| next.0 == target)
     }
 }
