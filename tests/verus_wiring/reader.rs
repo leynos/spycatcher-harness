@@ -35,7 +35,7 @@ impl Makefile {
         let mut rules: Vec<Rule> = Vec::new();
         let mut current: Option<usize> = None;
         for line in text.lines() {
-            match classify(line) {
+            match Text(line).classify() {
                 Line::Recipe => append_recipe(&mut rules, current, line),
                 Line::Blank => {}
                 Line::Other => current = None,
@@ -103,7 +103,7 @@ impl Makefile {
     pub fn pinned_prover_tools_revision(&self) -> Option<String> {
         let source = self.variable("PROVER_TOOLS_SOURCE")?;
         let revision = source.split_once('@')?.1.trim();
-        is_commit_hash(revision).then(|| revision.to_owned())
+        Word(revision).is_commit_hash().then(|| revision.to_owned())
     }
 
     /// Returns the `--proof-file` argument, if the flags supply one.
@@ -122,6 +122,46 @@ impl Makefile {
     pub fn prover_tools_invoked(&self) -> bool {
         self.variable("PROVER_TOOLS")
             .is_some_and(|command| invokes_prover_tools(&command))
+    }
+}
+
+/// One line of Makefile text.
+#[derive(Clone, Copy)]
+struct Text<'a>(&'a str);
+
+impl<'a> Text<'a> {
+    /// Returns the line without its indent.
+    fn trimmed(self) -> &'a str { self.0.trim() }
+
+    /// Returns whether the line is blank or a comment, so evidence of nothing.
+    fn is_inert(self) -> bool {
+        let trimmed = self.trimmed();
+        trimmed.is_empty() || trimmed.starts_with('#')
+    }
+
+    /// Returns the words of the line, stopping at a comment.
+    fn words(self) -> Vec<String> {
+        self.0
+            .split_whitespace()
+            .take_while(|word| !word.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Text<'_> {
+    /// Returns whether the line starts a recipe, a tab-indented line.
+    fn is_recipe(self) -> bool { self.0.starts_with('\t') }
+}
+
+/// One whitespace-delimited word of a command line.
+#[derive(Clone, Copy)]
+struct Word<'a>(&'a str);
+
+impl Word<'_> {
+    /// Returns whether the word is a full commit hash rather than a name.
+    fn is_commit_hash(self) -> bool {
+        self.0.len() >= 7 && self.0.chars().all(|c| c.is_ascii_hexdigit())
     }
 }
 
@@ -149,24 +189,26 @@ fn append_recipe(rules: &mut [Rule], current: Option<usize>, line: &str) {
     }
 }
 
-/// Classifies one Makefile line.
-fn classify(line: &str) -> Line {
-    if line.starts_with('\t') {
-        return Line::Recipe;
-    }
-    if line.trim().is_empty() || line.trim_start().starts_with('#') {
-        return Line::Blank;
-    }
-    let Some((head, rest)) = line.split_once(':') else {
-        return Line::Other;
-    };
-    // Assignments and directives carry `=` or `$`; they define no rule.
-    if head.contains('=') || head.contains('$') {
-        return Line::Other;
-    }
-    Line::Rule {
-        target: head.trim().to_owned(),
-        prerequisites: words(rest),
+impl Text<'_> {
+    /// Classifies the line as far as rule structure goes.
+    fn classify(self) -> Line {
+        if self.is_recipe() {
+            return Line::Recipe;
+        }
+        if self.is_inert() {
+            return Line::Blank;
+        }
+        let Some((head, rest)) = self.0.split_once(':') else {
+            return Line::Other;
+        };
+        // Assignments and directives carry `=` or `$`; they define no rule.
+        if head.contains('=') || head.contains('$') {
+            return Line::Other;
+        }
+        Line::Rule {
+            target: head.trim().to_owned(),
+            prerequisites: Text(rest).words(),
+        }
     }
 }
 
@@ -189,19 +231,6 @@ fn upsert(rules: &mut Vec<Rule>, target: String, prerequisites: Vec<String>) -> 
         recipe: Vec::new(),
     });
     rules.len().saturating_sub(1)
-}
-
-/// Returns the words of a line, stopping at a comment.
-fn words(line: &str) -> Vec<String> {
-    line.split_whitespace()
-        .take_while(|word| !word.starts_with('#'))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Returns whether `value` looks like a full commit hash rather than a name.
-fn is_commit_hash(value: &str) -> bool {
-    value.len() >= 7 && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Returns the value of `--proof-file`, if the flags are a run of options.
