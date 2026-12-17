@@ -86,6 +86,7 @@ def collect_chunks(client: OpenAI) -> tuple[list[str], bool]:
     return deltas, completed
 
 
+@app.default
 def main(
     *,
     base_url: Annotated[str, cyclopts.Parameter(required=True)],
