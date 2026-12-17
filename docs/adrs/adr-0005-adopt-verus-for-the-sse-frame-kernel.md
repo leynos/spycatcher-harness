@@ -11,18 +11,25 @@ carries the kernel on its own.
 What exists today: the `#[path]` bridge compiles the production kernel under
 Verus with its ghost code confined to the macro expansion, the pinned tooling
 resolves, and the specification, witnesses and loop invariants are in the tree.
-No obligation is discharged at this head; work on the supporting lemmas exists
-only in a scratch sandbox and is not part of the published scaffold. The lemmas
-that did verify there were — `eol_end` iff a terminator's own end, the CRLF
+`make verus` reaches the verifier and reports `3 verified, 7 errors`. The
+failures include the witnesses' four assertions, the kernel's `frames_ordered`
+and `frames_sound` postconditions, the loop invariant at the end of the body,
+the slice index bound, and arithmetic-overflow checks. No postcondition is
+discharged at this head.
+
+Scratch-only work, never committed and now lost: a throwaway sandbox once had
+the bridging lemmas verifying — `eol_end` iff a terminator's own end, the CRLF
 interior dispatching nothing, a non-empty line's terminator not dispatching, a
 non-terminator advance creating no dispatch end, push preservation,
-monotonicity, and gap freedom for an interior frame. The open obligation is the
+monotonicity, and gap freedom for an interior frame. None of it is part of the
+published scaffold, and it is not evidence about it. The open obligation is the
 loop invariant and the post-loop derivation of the four postconditions.
 `make verus`, `make verus-selftest`, and `make verus-mutation` are developer
 tools only: they are absent from `make all`, `make test`, and `make lint`, and
 no CI workflow runs them, so an incomplete proof blocks no merge. Revisit when
 the proof completes, at which point this ADR moves to Accepted and its gates
-arm.
+arm. Until then `make verus-mutation` aborts at its baseline guard, naming the
+incomplete proof rather than pretending the mutants were rejected.
 
 > This ADR is unrelated to concordat's ADR-0004. The "Amended by ADR-0004"
 > banner on [ADR 0002](adr-0002-adopt-the-rust-build-standard.md) refers to

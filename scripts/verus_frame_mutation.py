@@ -13,6 +13,11 @@ applies one textual mutation at a time, runs Verus, and requires the run to
 print a ``verification results::`` line with errors and to name the predicate
 the mutation breaks.
 
+The scratch tree holds only the proof sources. The pinned verifier and its
+version file stay in the repository, so the runner is given the repository root
+explicitly and the scratch proof by absolute path; the scratch directory is
+only its working directory, which keeps compiler output out of the checkout.
+
 Three mutants cover the three ways to get the boundary rule wrong:
 
 * ``crlf-lookahead`` drops the CRLF look-ahead, so a CRLF pair splits and a
@@ -47,6 +52,11 @@ KERNEL_RELATIVE_PATH = Path("src") / "sse_frames.rs"
 MACROS_RELATIVE_PATH = Path("src") / "sse_frames_macros.rs"
 PROOF_RELATIVE_PATH = Path("verus") / "lib.rs"
 RESULT_MARKER = "verification results::"
+# The Makefile supplies the pinned runner without these flags; the gate appends
+# both so the pin resolves under the repository and the compile targets the
+# scratch copy.
+RUNNER_ENV_VAR = "PROVER_RUN"
+RESERVED_RUNNER_FLAGS = ("--repo-root", "--proof-file")
 
 
 @dataclass(frozen=True)
@@ -85,6 +95,33 @@ MUTATIONS: tuple[Mutation, ...] = (
 )
 
 
+def runner_template() -> str:
+    """Return the caller's verifier invocation, which must omit path flags.
+
+    ``make verus-mutation`` supplies ``PROVER_RUN``: the pinned ``prover-tools
+    verus run --no-install-missing`` command without ``--repo-root`` or
+    ``--proof-file``. The gate appends both itself, so a template that already
+    names them is rejected rather than silently duplicated.
+    """
+    # Read the same environment plumbum hands to the shell, so the value
+    # validated here is the value that runs.
+    template = local.env.get(RUNNER_ENV_VAR, "").strip()
+    if not template:
+        msg = (
+            f"{RUNNER_ENV_VAR} is not set; run this gate through "
+            "`make verus-mutation`, which supplies the pinned runner"
+        )
+        raise SystemExit(msg)
+    present = [flag for flag in RESERVED_RUNNER_FLAGS if flag in template]
+    if present:
+        msg = (
+            f"{RUNNER_ENV_VAR} must not contain {', '.join(present)}; "
+            "the gate supplies them so they name the repository and scratch proof"
+        )
+        raise SystemExit(msg)
+    return template
+
+
 def copy_tree(repository: Path, scratch: Path) -> None:
     """Copy the production kernel, its macro file, and the proof tree.
 
@@ -114,10 +151,26 @@ def apply_mutation(scratch: Path, mutation: Mutation) -> None:
     )
 
 
-def run_verus(scratch: Path) -> str:
-    """Run Verus over the scratch proof file and return its combined output."""
-    verus_run = local["env"]["-u", "RUSTUP_TOOLCHAIN"]
-    command = verus_run["sh"]["-c", 'exec $VERUS_RUN --proof-file verus/lib.rs']
+def run_verus(repository: Path, scratch: Path) -> str:
+    """Run Verus over the scratch proof and return its combined output.
+
+    The runner resolves ``tools/verus/VERSION`` and the installed verifier under
+    ``repository``. The proof file is the scratch copy by absolute path, so the
+    ``#[path]`` includes resolve inside the scratch tree, and the scratch
+    directory is the working directory, so any compiler output lands there
+    rather than in the checkout.
+    """
+    # Validate the environment here, so an unset or over-specified runner fails
+    # with the gate's own diagnostic rather than a confusing shell error.
+    runner_template()
+    proof_file = scratch / PROOF_RELATIVE_PATH
+    command = local["sh"][
+        "-c",
+        'exec $PROVER_RUN --repo-root "$1" --proof-file "$2"',
+        "_",
+        str(repository),
+        str(proof_file),
+    ]
     with local.cwd(scratch):
         try:
             result = command.run(retcode=None)
@@ -127,19 +180,31 @@ def run_verus(scratch: Path) -> str:
     return f"{result[1]}\n{result[2]}"
 
 
-def baseline_verifies(repository: Path) -> bool:
-    """Report whether the unmutated proof verifies at all.
+def baseline_problem(repository: Path) -> str | None:
+    """Return why the unmutated proof is unusable, or ``None`` when it verifies.
 
     A mutation gate is only meaningful against a proof that passes: if the
     baseline already fails, every mutant fails too, and the control would pass
-    without proving anything about the mutants.
+    without proving anything about the mutants. A run that never reaches the
+    verifier is reported as a tooling failure, so a missing pin or install is
+    not mistaken for an incomplete proof.
     """
     with tempfile.TemporaryDirectory(prefix="verus-mutation-baseline-") as raw:
         scratch = Path(raw)
         copy_tree(repository, scratch)
-        output = run_verus(scratch)
-    marker_line = output.split(RESULT_MARKER, 1)[1].splitlines()[0] if RESULT_MARKER in output else ""
-    return "0 errors" in marker_line
+        output = run_verus(repository, scratch)
+    if RESULT_MARKER not in output:
+        return (
+            "the verifier never reported results, so this is a tooling failure "
+            f"rather than an incomplete proof:\n{output}"
+        )
+    marker_line = output.split(RESULT_MARKER, 1)[1].splitlines()[0]
+    if "0 errors" not in marker_line:
+        return (
+            "the unmutated proof does not verify, so a mutant's failure would "
+            f"not show anything about the mutation; complete EP-M4 first:\n{output}"
+        )
+    return None
 
 
 def check_mutation(repository: Path, mutation: Mutation) -> str | None:
@@ -148,7 +213,7 @@ def check_mutation(repository: Path, mutation: Mutation) -> str | None:
         scratch = Path(raw)
         copy_tree(repository, scratch)
         apply_mutation(scratch, mutation)
-        output = run_verus(scratch)
+        output = run_verus(repository, scratch)
     if RESULT_MARKER not in output:
         return (
             f"mutation {mutation.name!r}: Verus never reported results, so a "
@@ -175,12 +240,9 @@ def main(repository: Path) -> None:
         msg = f"{root} does not look like the repository root: {PROOF_RELATIVE_PATH} is missing"
         raise SystemExit(msg)
 
-    if not baseline_verifies(root):
-        msg = (
-            "the unmutated proof does not verify, so a mutant's failure would not "
-            "show anything about the mutation; complete EP-M4 first"
-        )
-        raise SystemExit(msg)
+    problem = baseline_problem(root)
+    if problem is not None:
+        raise SystemExit(problem)
 
     failures = [
         message

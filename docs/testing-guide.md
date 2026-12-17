@@ -76,8 +76,11 @@ entrypoint, and optional suite-local step, world, fixture, and helper modules.
   property over structured transcripts: every frame parses on its own and the
   per-frame events concatenate to the whole transcript's events.
 - `verus/lib.rs` — the intended deductive proof for all lengths, plus
-  `verus/sse_frames_witnesses.rs`. The proof does not verify today: no
-  obligation is discharged, so `make verus` is a developer tool and not a gate.
+  `verus/sse_frames_witnesses.rs`. The scaffold compiles under Verus and
+  `make verus` reports `3 verified, 7 errors`; the failures are the witnesses'
+  assertions and the kernel's postconditions, loop invariant, index bound and
+  arithmetic checks. So `make verus` is a developer tool and not a gate.
+  `make verus-mutation` refuses to run its mutants while that baseline fails.
 
 ### Representative streaming clients
 

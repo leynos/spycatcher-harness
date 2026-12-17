@@ -51,7 +51,7 @@ pub open spec fn dispatch_count_up_to(s: Seq<u8>, position: int) -> int
         0
     } else {
         dispatch_count_up_to(s, position - 1)
-            + if dispatch_end(s, position) { 1 } else { 0 }
+            + if dispatch_end(s, position) { 1int } else { 0int }
     }
 }
 
@@ -61,7 +61,7 @@ pub open spec fn next_end(s: Seq<u8>, prev: int) -> int
     decreases s.len() - prev
 {
     if prev >= s.len() {
-        s.len()
+        s.len() as int
     } else if dispatch_end(s, prev + 1) {
         prev + 1
     } else {
@@ -72,8 +72,8 @@ pub open spec fn next_end(s: Seq<u8>, prev: int) -> int
 /// Postcondition 1: frame ends strictly increase and stay within the input.
 pub open spec fn frames_ordered(s: Seq<u8>, ends: Seq<usize>) -> bool {
     forall|k: int| 0 <= k < ends.len() ==> {
-        let prev = if k == 0 { 0int } else { ends[k - 1] as int };
-        prev < ends[k] as int <= s.len()
+        let prev = if k == 0 { 0int } else { #[trigger] ends[k - 1] as int };
+        prev < #[trigger] ends[k] as int <= s.len()
     }
 }
 
@@ -86,14 +86,14 @@ pub open spec fn frames_terminated(s: Seq<u8>, ends: Seq<usize>) -> bool {
 
 /// Postcondition 3: every frame end but the last is a dispatch end.
 pub open spec fn frames_sound(s: Seq<u8>, ends: Seq<usize>) -> bool {
-    forall|k: int| 0 <= k < ends.len() - 1 ==> dispatch_end(s, ends[k] as int)
+    forall|k: int| 0 <= k < ends.len() - 1 ==> dispatch_end(s, #[trigger] ends[k] as int)
 }
 
 /// Postcondition 4: no dispatch end lies strictly inside a frame.
 pub open spec fn frames_gap_free(s: Seq<u8>, ends: Seq<usize>) -> bool {
     forall|k: int| 0 <= k < ends.len() ==> {
-        let prev = if k == 0 { 0int } else { ends[k - 1] as int };
-        forall|p: int| prev < p < ends[k] as int ==> !dispatch_end(s, p)
+        let prev = if k == 0 { 0int } else { #[trigger] ends[k - 1] as int };
+        forall|p: int| prev < p < #[trigger] ends[k] as int ==> !dispatch_end(s, p)
     }
 }
 

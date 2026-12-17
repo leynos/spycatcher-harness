@@ -137,7 +137,13 @@ const FORBIDDEN_RECIPE_COMMANDS: [&str; 4] =
     ["curl", "unzip", "sha256sum", "rustup toolchain install"];
 
 /// Targets that must name the pinned runner.
-const DELEGATING_TARGETS: [&str; 2] = ["verus", "verus-selftest"];
+const DELEGATING_TARGETS: [&str; 3] = ["verus", "verus-selftest", "verus-mutation"];
+
+/// Recipe variables that name the pinned runner.
+///
+/// `verus-mutation` passes `PROVER_RUN` (the runner without path flags) to its
+/// gate, which appends `--repo-root` and `--proof-file` itself.
+const RUNNER_VARIABLES: [&str; 3] = ["VERUS_RUN", "PROVER_RUN", "PROVER_TOOLS"];
 
 /// Names the first proof target that runs its own download, if any.
 fn proof_target_problem(makefile: &Makefile) -> Option<String> {
@@ -174,7 +180,10 @@ fn delegation_problem(
     let Some(recipe) = recipes.get(target) else {
         return Some(format!("Makefile has no {target} target"));
     };
-    if recipe.contains("VERUS_RUN") || recipe.contains("PROVER_TOOLS") {
+    if RUNNER_VARIABLES
+        .iter()
+        .any(|variable| recipe.contains(variable))
+    {
         None
     } else {
         Some(format!("{target} does not run through the pinned runner"))

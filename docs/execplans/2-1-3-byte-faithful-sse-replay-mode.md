@@ -296,7 +296,7 @@ file-level plan in `Plan of work`.
   JSON integer array (about 14 bytes on disk per transcript byte), and replay
   start-up reads the cassette unbuffered and twice. This exists today, but raw
   mode makes users depend on the field. Severity: medium. Likelihood: medium.
-  Mitigation: `EP-M0` measures a 1 MiB transcript; ADR 0003 records the
+  Mitigation: `EP-M0` measures a 1 MiB transcript; ADR 0004 records the
   measurement and a trigger for a later `format_version` 2 (for example base64
   or a sidecar `.sse` file); buffered reading is recorded as a follow-up, not
   done here.
@@ -317,7 +317,7 @@ file-level plan in `Plan of work`.
 - Risk: the Verus workflow becomes flaky and is waived, and later edits to the
   kernel by task `3.1.1` break the proof unnoticed. Severity: medium.
   Likelihood: medium. Mitigation: cache by pinned version, 15-minute job
-  timeout, run on every pull request without a path filter, and an ADR 0004
+  timeout, run on every pull request without a path filter, and an ADR 0005
   rule that a failing proof blocks merge.
 - Risk: the 400-line limit forces splits of `src/replay.rs` (338 lines) or
   `src/cli/mod.rs` (343 lines). Severity: low. Likelihood: medium. Mitigation:
@@ -358,14 +358,22 @@ file-level plan in `Plan of work`.
   and CI-wired but was not run here (needs `uv` downloads and network).
 - [ ] `EP-M4` Verus proof of the frame kernel. **Deferred under the plan's
   documented fallback.** The `#[path]` bridge, pinned tooling, specification,
-  witnesses, smoke proof, and mutation gate are in place, and the supporting
-  lemmas verify (13 at the furthest point reached). The loop invariant and the
-  post-loop derivation of the four postconditions did not converge within the
-  iteration budget. Per `Tolerances`, the fallback is "drop `EP-M4`; the
+  witnesses, smoke proof, and mutation gate are in place. `make verus` compiles
+  the scaffold and reports `3 verified, 7 errors`; the failures include the
+  witnesses' assertions and the kernel's `frames_ordered` and `frames_sound`
+  postconditions, loop invariant, index bound and arithmetic checks. No
+  postcondition is discharged at any checked-in head. Scratch-only work (never
+  committed, and not to be relied on) reached 13 verifying lemmas — `eol_end`
+  iff a terminator's own end, the CRLF interior dispatching nothing, a
+  non-empty line's terminator not dispatching, a non-terminator advance
+  creating no dispatch end, push preservation, monotonicity, and gap freedom
+  for an interior frame. The loop invariant and the post-loop derivation of the
+  four postconditions did not converge within the iteration budget, and that
+  scratch sandbox is gone; the checked-in scaffold is the whole of the
+  preserved work. Per `Tolerances`, the fallback is "drop `EP-M4`; the
   exhaustive, property, and example evidence of `EP-M1` stands". The Verus
-  targets stay developer tools, ADR 0004 is Proposed rather than Accepted, and
-  no CI workflow runs the proof, so an incomplete proof blocks no merge. The
-  work is preserved at `/tmp/spycatcher-2-1-3/verus-wip/`.
+  targets stay developer tools, ADR 0005 is Proposed rather than Accepted, and
+  no CI workflow runs the proof, so an incomplete proof blocks no merge.
 - [ ] `EP-M5` documentation, ADRs, and roadmap closure. ADRs, design, users',
   developers' and testing guides, and contents are written; the roadmap tick
   waits on this milestone's acceptance evidence.
@@ -381,8 +389,10 @@ file-level plan in `Plan of work`.
   itself specifies - the exhaustive three-way kernel enumeration, the wire
   framing suite, the Python record-then-replay driver, the Verus scaffolding
   and its tooling contract test - but the limit still requires the user's
-  explicit acceptance. Recorded here, raised on the PR, and awaiting the user's
-  decision before merge.
+  explicit acceptance. Recorded here and raised on the PR; the user was asked
+  and the dialog was dismissed without an answer, while the standing
+  instruction is to continue to merge. The overage is therefore reported, not
+  silently accepted, and remains the user's decision after delivery.
 
 - Observation: the existing byte-equality stream test cannot distinguish the
   two modes. Evidence: `tests/chat_completions_replay/stream_steps.rs` compares
@@ -427,18 +437,49 @@ file-level plan in `Plan of work`.
   `#[path]`-included module; ghost code must live inside the macro's `verus!`
   expansion. Impact: `src/sse_frames.rs` imports `vstd::prelude` under
   `cfg(verus_keep_ghost)` and puts nothing ghost outside the macro.
+- Observation: the proof scaffold was not merely incomplete; it did not
+  compile under Verus. `dispatch_count_up_to` and `next_end` left integer
+  literals and `s.len()` unsuffixed, so the spec failed with `E0283` and
+  `E0308`, and the three quantified postconditions had no inferable triggers.
+  Nothing downstream of the spec could run. Fixed by suffixing the literals
+  (`1int`/`0int`, `s.len() as int`) and marking `ends[k]` and `ends[k - 1]` with
+  `#[trigger]`. At this head `make verus` reaches the verifier and reports
+  `3 verified, 7 errors`, including the witnesses' four assertions, the
+  `frames_ordered` and `frames_sound` postconditions, the loop invariant, the
+  slice index bound, and arithmetic-overflow checks. Impact: the scaffold now
+  has a real, honest baseline, and the mutation gate's baseline guard reports a
+  proof failure rather than a tooling failure. Found by running the pinned
+  verifier, not by reading the files.
+- Observation: `make verus-mutation` could not have worked as written. It
+  copied only the kernel and proof into a temp tree and ran the default
+  `VERUS_RUN` there, but that command carries `--repo-root .`, so the pinned
+  runner looked for `tools/verus/VERSION` in a tree that has no `tools/` and
+  could not find the installed verifier: every mutation would have "failed" for
+  the wrong reason, and the baseline guard would have reported the same
+  misleading message. Impact: the gate now takes `PROVER_RUN` (the pinned run
+  without path flags) from the Makefile and appends `--repo-root <repository>`
+  and `--proof-file <scratch proof>` itself, running inside the scratch tree.
+  `baseline_problem()` also distinguishes "the verifier never reported" (a
+  tooling failure) from "the proof does not verify" (an `EP-M4` failure), so
+  the two cannot be confused again.
+- Observation: the pinned `rust-prover-tools` package declares
+  `requires-python >= 3.14`, so `uv tool run --python 3.13` cannot resolve it.
+  Impact: `PROVER_TOOLS` now pins 3.14; `make verus-install` previously failed
+  before reaching Verus at all.
 - Observation: the frame-kernel proof is a substantial deductive exercise, not a
   mechanical transcription. A chain of bridging lemmas is needed: `eol_end` iff
   a terminator position's own end; the interior of a CRLF dispatches nothing; a
   terminator ending a non-empty line is not a dispatch end; a non-terminator
   advance creates no dispatch end; and a push-preservation lemma relating the
-  vector's sequence view to the `ends_exact` prefix predicate. Status at hand
-  off: every lemma independently verifies, and the kernel's loop reaches the
-  final push with `ends_exact` maintained up to `cursor`; the remaining gap is
-  the post-loop obligation that the final `n` push and the whole-transcript
-  postconditions follow from the loop invariant. Impact: `EP-M4` remains open;
-  delivery of the roadmap criteria does not depend on it (D7), and the
-  exhaustive, property, and negative-control evidence of `EP-M1` stands.
+  vector's sequence view to the `ends_exact` prefix predicate. **Scratch-only
+  status, superseded:** in a throwaway sandbox (since deleted) every such lemma
+  independently verified and the loop reached the final push with `ends_exact`
+  maintained up to `cursor`. None of that is checked in, so nothing here is
+  evidence about the published scaffold; the remaining obligation is the
+  post-loop derivation of the four postconditions from the loop invariant.
+  Impact: `EP-M4` remains open; delivery of the roadmap criteria does not
+  depend on it (D7), and the exhaustive, property, and negative-control
+  evidence of `EP-M1` stands.
 
 ## Decision log
 
@@ -511,9 +552,9 @@ file-level plan in `Plan of work`.
   cannot post a chat completion); openai-node through bun (bun is not in CI;
   better suited to tasks `4.1.1` and `4.2.1`, whose Anthropic SDKs share its
   decoder design).
-- D9. Decision: record the mode and framing decisions in ADR 0003 and the
-  Verus adoption in ADR 0004. ADR 0002's "Amended by ADR-0004" banner refers to
-  concordat's ADR-0004, an external document; the local ADR 0004's title names
+- D9. Decision: record the mode and framing decisions in ADR 0004 and the
+  Verus adoption in ADR 0005. ADR 0002's "Amended by ADR-0004" banner refers to
+  concordat's ADR-0004, an external document; the local ADR 0005's title names
   Verus and its text states that it is unrelated to concordat ADR-0004.
 - D10. Decision: milestone order is library replay with kernel, then
   configuration, then client compatibility, then the Verus proof, then
@@ -584,7 +625,12 @@ plan's documented fallback.
 - `EP-M3`: `eventsource-stream` and the OpenAI Python SDK are transparent
   through raw replay, the wire-level test sees one HTTP chunk per dispatch
   point, and the client's view is independent of chunking.
-- `EP-M4`: deferred. See `Surprises & discoveries` and ADR 0005 (Proposed).
+- `EP-M4`: deferred. The scaffold now compiles under Verus (it did not before:
+  the spec had unsuffixed literals and untriggered quantifiers) and
+  `make verus` reports `3 verified, 7 errors`, so the baseline is a proof
+  failure rather than a tooling failure. The mutation gate's runner plumbing
+  was repaired and its baseline diagnosis split into tooling versus proof. See
+  `Surprises & discoveries` and ADR 0005 (Proposed).
 - `EP-M5`: ADR 0004 (mode and framing) and ADR 0005 (Verus) are written; the
   design, users', developers' and testing guides and this plan are current.
 
@@ -784,7 +830,7 @@ DESIGN-SCHEMA -> REQ-NO-SCHEMA-CHANGE -> all milestones -> cassette tests unchan
 AGENTS-ERRORS -> REQ-EXPLICIT-FAILURE -> EP-M1 -> INV-EMPTY-TRANSCRIPT tests, start-up consistency tests
 AGENTS-OBSERVABILITY -> REQ-OBSERVABLE -> EP-M1 -> metric recorder tests
 GAP-NO-PROOF-TOOLING -> EP-M4 -> make verus, make verus-selftest, make verus-mutation, verus_tooling_contract
-GAP-DOCS-DEFERRAL -> EP-M5 -> design, users' guide, ADR 0003, ADR 0004
+GAP-DOCS-DEFERRAL -> EP-M5 -> design, users' guide, ADR 0004, ADR 0005
 ```
 
 ## Verification plan
@@ -1067,7 +1113,7 @@ Verus would create a second parser to keep in step.
 
 This deviates from the `verus` skill's on-ramp advice that a prover arrives
 only after other tools: this repository has no prover yet, and the proof gates
-pull requests from its first day. ADR 0004 records the deviation. Running the
+pull requests from its first day. ADR 0005 records the deviation. Running the
 Verus workflow on every pull request without a path filter also serves as the
 check that the `#[path]` include still resolves.
 
@@ -1177,7 +1223,7 @@ on 1 moves `EP-M4` to the proof fallback in `Tolerances` (presented to the
 user) and does not block `EP-M1` to `EP-M3`; the kernel then keeps the
 macro-free shape that passes lint. No-go on 2, 3, or 6 triggers the dependency
 escalation. No-go on 4 replaces the wire-level test with server-side frame
-assertions only and is recorded as a decision. Question 5 only feeds ADR 0003.
+assertions only and is recorded as a decision. Question 5 only feeds ADR 0004.
 
 ### `EP-M1` raw-transcript replay in the library, with the frame kernel
 
@@ -1614,8 +1660,20 @@ intermediate milestone (D10); and an unsafe client oracle (D11, D13). The
 strongest alternative offered was to drop Verus in favour of the exhaustive
 check alone. The user chose to retain Verus (D7).
 
-Probe, red, green, and negative-control transcripts are added here during
-implementation.
+Proof-tooling evidence at the repair that follows `e81909c` (Verus
+`0.2026.12.13.c2ee748`):
+
+```plaintext
+make verus           -> verification results:: 3 verified, 7 errors
+                        (witness assertions; frame postconditions; loop
+                         invariant; index bound; two arithmetic checks)
+make verus-selftest  -> verus/smoke.rs assertion failed, 0 verified, 1 error
+make verus-mutation  -> unmutated proof does not verify; complete EP-M4 first
+```
+
+The mutation gate stops at its baseline guard while `EP-M4` is open, so no
+mutant result is claimed. The other probe, red, green, and negative-control
+transcripts remain in the pull request's records rather than here.
 
 ## Interfaces and dependencies
 

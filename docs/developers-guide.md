@@ -650,7 +650,9 @@ postconditions (ordered, terminated, sound, gap-free), and `verus/lib.rs` is
 intended to prove them for all input lengths
 ([ADR 0005](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md), proposed);
 the proof is incomplete, so the exhaustive and property evidence carries the
-kernel today.
+kernel today. The scaffold compiles under Verus and `make verus` reports
+`3 verified, 7 errors`; the failing obligations are the kernel's
+postconditions, loop invariant and arithmetic bounds, plus the witnesses.
 
 Re-use policy: `sse_frames` is the only production code that decides SSE
 dispatch boundaries over raw bytes. Replay adapters call it today, and the

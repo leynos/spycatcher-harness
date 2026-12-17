@@ -67,10 +67,11 @@ WHITAKER ?= $(firstword $(wildcard $(LOCAL_BIN)/whitaker) whitaker)
 UV ?= uv
 UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools
 
-# The repository's only Python is the `make all` contract test under tests/.
-# Interrogate scans each target recursively, subject to its default exclusions.
+# Python lives in the `make all` contract test under tests/ and the Verus
+# tooling under scripts/. Interrogate scans each target recursively, subject to
+# its default exclusions.
 INTERROGATE_VERSION ?= 1.7.0
-INTERROGATE_TARGETS ?= tests
+INTERROGATE_TARGETS ?= tests scripts
 # Level 2 prints a MISSED row per undocumented definition, which the
 # `interrogate` target fails on: the rounded percentage alone can pass a lone gap.
 INTERROGATE_FLAGS ?= -vv --fail-under 100
@@ -92,9 +93,15 @@ TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
 # Proof tooling. The Verus release and the `rust-prover-tools` runner are both
 # pinned in `tools/`; CI installs the prover through the shared action, and a
 # developer runs `make verus-install` once. The proof targets install nothing.
-PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python 3.13 \
+# `rust-prover-tools` at the pin declares Python>=3.14 in its package metadata,
+# so a 3.13 interpreter cannot resolve it.
+PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python 3.14 \
 	--from git+https://github.com/leynos/rust-prover-tools@$(shell cat tools/rust-prover-tools/REF) prover-tools
-VERUS_RUN ?= env -u RUSTUP_TOOLCHAIN $(PROVER_TOOLS) verus run --repo-root . --no-install-missing
+# `PROVER_RUN` is the pinned runner without path flags. `verus-mutation` hands
+# it to the gate, which appends `--repo-root` and `--proof-file` itself so the
+# pin resolves under the repository while the compile targets a scratch copy.
+PROVER_RUN ?= env -u RUSTUP_TOOLCHAIN $(PROVER_TOOLS) verus run --no-install-missing
+VERUS_RUN ?= $(PROVER_RUN) --repo-root .
 VERUS_PROOF_FILE ?= verus/lib.rs
 VERUS_SMOKE_FILE ?= verus/smoke.rs
 
@@ -117,7 +124,9 @@ verus-selftest: ## Confirm Verus rejects a deliberately false proof
 	cat "$$output"; rm -f "$$output"
 
 verus-mutation: ## Confirm each kernel mutant is rejected with its predicate named
-	VERUS_RUN='$(VERUS_RUN)' $(UV_ENV) $(UV) run --python 3.13 --no-project \
+	$(UV_ENV) $(UV) run --python 3.13 --no-project --with 'cyclopts>=2.9' \
+		--with plumbum python -m unittest discover -s scripts/tests
+	PROVER_RUN='$(PROVER_RUN)' $(UV_ENV) $(UV) run --python 3.13 --no-project \
 		scripts/verus_frame_mutation.py .
 
 test-sse-clients: ## Run the OpenAI Python SDK compatibility check

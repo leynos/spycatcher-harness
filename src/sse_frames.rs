@@ -80,7 +80,7 @@ verified_kernel_function! {
 #[must_use]
 #[expect(
     clippy::indexing_slicing,
-    reason = "every index is guarded by the loop bound cursor < length; the               intended Verus proof would establish this, and is incomplete"
+    reason = "every index is guarded by the loop bound cursor < length; the proof is incomplete"
 )]
 pub(crate) fn event_frame_ends(transcript: &[u8]) -> Vec<usize>;
 ensures(result =>
