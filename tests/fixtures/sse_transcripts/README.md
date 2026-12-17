@@ -1,7 +1,7 @@
 # SSE transcript fixtures
 
 Each `.sse` file is a recorded upstream Server-Sent Events body, byte for byte.
-`.gitattributes` marks the directory `-text` so Git never normalises a carriage
+`.gitattributes` marks the directory `-text` so Git never normalizes a carriage
 return; a replayed transcript must equal the file exactly.
 
 | Fixture                             | What it pins                                                                               |

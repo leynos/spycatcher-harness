@@ -46,7 +46,7 @@ harness emits ends where the client dispatches an event.
   environment over file over default. The command-line flag carries no clap
   default, because a default would make the command-line layer always win.
 - In raw mode, replay the recorded bytes verbatim. Apply no line-ending
-  normalisation, strip no comments, add no synthetic terminator, handle no BOM,
+  normalization, strip no comments, add no synthetic terminator, handle no BOM,
   and never consult the parsed events. `StreamCanonicalPolicy` is a matching
   concern and does not apply to emitted bytes.
 - Write the bytes as event-aligned frames: one HTTP body chunk per SSE dispatch
@@ -99,7 +99,7 @@ harness emits ends where the client dispatches an event.
   `RecordedStream` keeps its fields.
 - Raw mode reproduces upstream quirks faithfully, including ones that break
   some clients. A final event terminated only by a lone carriage return cannot
-  be recognised as complete by a streaming parser until the next byte arrives,
+  be recognized as complete by a streaming parser until the next byte arrives,
   and at end of stream some parsers drop it; `eventsource-stream` 0.2.3 does
   exactly that. This is the point of the mode, and the users' guide says so.
 - `raw_transcript` is authoritative in raw mode, so editing `events` has no

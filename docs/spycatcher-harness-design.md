@@ -271,7 +271,7 @@ matching, so comment-only differences are ignored while replay output still
 preserves recorded comments.
 
 Stream replay has two modes, selected by `replay.stream_mode`
-([ADR 0003](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md)):
+([ADR 0004](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md)):
 
 - **`parsed_events`** (the default) emits a canonical SSE representation from
   the recorded event model. It is intentionally not byte-faithful: it always
@@ -292,7 +292,7 @@ timing insertion points.
 The frame boundary comes from `src/sse_frames.rs`, a pure kernel whose abstract
 model and four postconditions (ordered, terminated, sound, gap-free over the
 dispatch ends) are stated in its module comment and proved with Verus
-([ADR 0004](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md)). The
+([ADR 0005](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md)). The
 adapter `src/server/replay_transcript.rs` slices the recorded bytes by those
 offsets after the replay engine's mutex is released.
 
@@ -1218,7 +1218,7 @@ avoiding time commitments.
   error reporting increase edge cases.[^2][^3] Mitigation, delivered by task
   `2.1.3`: raw-transcript replay emits the recorded bytes verbatim as an
   option, and representative SSE clients are tested against both modes (see
-  [ADR 0003](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md)).
+  [ADR 0004](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md)).
   Raw mode reproduces upstream quirks rather than smoothing them, so a
   lone-CR-terminated final event that a client drops stays dropped; the users'
   guide says so.
@@ -1249,9 +1249,9 @@ Decisions recorded during implementation that refine or clarify the design.
 
 Stream replay mode, event-aligned raw framing, the empty-transcript `501`, and
 the start-up consistency warning are recorded in
-[ADR 0003](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md).
+[ADR 0004](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md).
 The Verus proof of the frame kernel is recorded in
-[ADR 0004](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md). Two
+[ADR 0005](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md). Two
 implementation details are worth stating here because they constrain future
 edits:
 

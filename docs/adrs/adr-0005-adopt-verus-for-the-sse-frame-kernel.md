@@ -2,7 +2,24 @@
 
 ## Status
 
-Accepted on 2026-12-16.
+Proposed, not accepted. The decision to prove the kernel stands, but the proof
+does not yet verify, so this ADR is not in force and none of its gates are
+armed. Roadmap task `2.1.3` applies its own documented fallback: `EP-M4` is
+deferred and the exhaustive, property, and negative-control evidence of `EP-M1`
+carries the kernel on its own.
+
+What exists today: the `#[path]` bridge compiles the production kernel under
+Verus with its ghost code confined to the macro expansion, the pinned tooling
+resolves, and the supporting lemmas verify — `eol_end` iff a terminator's own
+end, the CRLF interior dispatching nothing, a non-empty line's terminator not
+dispatching, a non-terminator advance creating no dispatch end, push
+preservation, monotonicity, and gap freedom for an interior frame. The open
+obligation is the loop invariant and the post-loop derivation of the four
+postconditions. `make verus`, `make verus-selftest`, and `make verus-mutation`
+are developer tools only: they are absent from `make all`, `make test`, and
+`make lint`, and no CI workflow runs them, so an incomplete proof blocks no
+merge. Revisit when the proof completes, at which point this ADR moves to
+Accepted and its gates arm.
 
 > This ADR is unrelated to concordat's ADR-0004. The "Amended by ADR-0004"
 > banner on [ADR 0002](adr-0002-adopt-the-rust-build-standard.md) refers to
@@ -32,9 +49,9 @@ oracles, and property tests over the kernel. Those cover every local pattern,
 because a dispatch decision depends only on the bytes around the cursor, and
 they sample arbitrary long inputs. Neither can exclude a length-dependent
 scanner bug: a counter that works for every short input and overflows or
-desynchronises at some larger length is invisible to both.
+desynchronizes at some larger length is invisible to both.
 
-## Decision
+## Decision (proposed)
 
 - Adopt Verus for this kernel only, and prove its four postconditions for every
   input length.
@@ -52,20 +69,20 @@ desynchronises at some larger length is invisible to both.
   skip modules, and no `cfg(not(verus_keep_ghost))` code inside the kernel
   body. The kernel's own postcondition is the only thing proved, from no
   premises.
-- Gate on three things, each run on every pull request without a path filter:
-  `make verus` proves the kernel; `make verus-selftest` requires Verus to
-  reject a deliberately false proof, so a broken verifier cannot pass; and
-  `make verus-mutation` requires three textual mutants — drop the CRLF
-  look-ahead, dispatch only after line feeds, and drop the final push — each to
-  fail with its own predicate named. A gate that only checked for "no errors"
-  would accept a compile failure.
+- Once the proof verifies, gate on three things, each run on every pull request
+  without a path filter: `make verus` proves the kernel; `make verus-selftest`
+  requires Verus to reject a deliberately false proof, so a broken verifier
+  cannot pass; and `make verus-mutation` requires three textual mutants — drop
+  the CRLF look-ahead, dispatch only after line feeds, and drop the final push
+  — each to fail with its own predicate named. A gate that only checked for "no
+  errors" would accept a compile failure.
 - Pin the Verus release in `tools/verus/VERSION` with its archive digest in
   `tools/verus/SHA256SUMS`, and the runner in `tools/rust-prover-tools/REF`.
   Install through the pinned `rust-prover-tools`, never by ad-hoc download.
   `tests/verus_tooling_contract.rs` holds the pins well formed.
-- A failing proof blocks merge. The workflow runs on every pull request with a
-  fifteen-minute timeout, caches `.verus` by the pin, and cancels superseded
-  pull-request runs.
+- Once the proof verifies, a failing proof blocks merge. The workflow runs on
+  every pull request with a fifteen-minute timeout, caches `.verus` by the pin,
+  and cancels superseded pull-request runs.
 - Keep `make verus` out of `make all`, `make test`, and `make lint`. The proof
   needs a separate toolchain and solver; it is mandatory for merge, not part of
   the fast local loop.
@@ -125,4 +142,4 @@ pull request also serves as the check that the `#[path]` include still resolves.
 - `verus/lib.rs`, `verus/sse_frames_spec.rs`, `verus/sse_frames_witnesses.rs`,
   and `verus/smoke.rs`.
 - `scripts/verus_frame_mutation.py` and `tests/verus_tooling_contract.rs`.
-- `.github/workflows/verus.yml`.
+- A CI workflow for the proof, once it verifies.

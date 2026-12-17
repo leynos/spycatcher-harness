@@ -93,7 +93,7 @@ async fn raw_replay_writes_one_http_chunk_per_sse_frame(#[case] case: WireCase) 
     for (index, (actual, expected)) in chunks.iter().zip(&case.expected).enumerate() {
         assert_eq!(
             actual, expected,
-            "fixture {}: chunk {index} must equal the hand-written frame",
+            "fixture {}: chunk {index} must equal the handwritten frame",
             case.fixture,
         );
     }

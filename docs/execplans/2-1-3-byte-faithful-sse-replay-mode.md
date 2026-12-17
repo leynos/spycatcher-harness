@@ -356,7 +356,16 @@ file-level plan in `Plan of work`.
   compatibility. Evidence: `sse_client_compat` (9) and
   `raw_transcript_wire_framing` (3) pass; `make test-sse-clients` is present
   and CI-wired but was not run here (needs `uv` downloads and network).
-- [ ] `EP-M4` Verus proof of the frame kernel.
+- [ ] `EP-M4` Verus proof of the frame kernel. **Deferred under the plan's
+  documented fallback.** The `#[path]` bridge, pinned tooling, specification,
+  witnesses, smoke proof, and mutation gate are in place, and the supporting
+  lemmas verify (13 at the furthest point reached). The loop invariant and the
+  post-loop derivation of the four postconditions did not converge within the
+  iteration budget. Per `Tolerances`, the fallback is "drop `EP-M4`; the
+  exhaustive, property, and example evidence of `EP-M1` stands". The Verus
+  targets stay developer tools, ADR 0004 is Proposed rather than Accepted, and
+  no CI workflow runs the proof, so an incomplete proof blocks no merge. The
+  work is preserved at `/tmp/spycatcher-2-1-3/verus-wip/`.
 - [ ] `EP-M5` documentation, ADRs, and roadmap closure. ADRs, design, users',
   developers' and testing guides, and contents are written; the roadmap tick
   waits on this milestone's acceptance evidence.
