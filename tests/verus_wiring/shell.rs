@@ -47,7 +47,7 @@ impl Word<'_> {
     /// The operator need not stand alone: `make verus ||true` masks a failure
     /// exactly as `make verus || true` does, so the text is inspected rather
     /// than compared against an exact token.
-    fn is_separator(self) -> bool { crate::reader::contains_separator(self.0) }
+    fn is_separator(self) -> bool { crate::recipe::contains_separator(self.0) }
 }
 
 /// A shell command line, split into words.

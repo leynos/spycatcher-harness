@@ -83,44 +83,70 @@ fn key_of(line: &str) -> String {
     format!("{bare}:")
 }
 
+/// One line of workflow text, with its indent and key already read.
+///
+/// Grouping these removes the run of loose `&str` parameters the scan would
+/// otherwise thread through, and lets each structural rule be a method.
+struct Line<'a> {
+    /// The line with its indent removed.
+    trimmed: &'a str,
+    /// The number of leading spaces.
+    indent: usize,
+    /// The mapping key, or the whole text when the line has none.
+    key: String,
+}
+
+impl<'a> Line<'a> {
+    /// Reads a line's indent and key.
+    fn new(raw: &'a str) -> Self {
+        let trimmed = raw.trim();
+        Self {
+            trimmed,
+            indent: raw.len() - raw.trim_start().len(),
+            key: key_of(trimmed),
+        }
+    }
+
+    /// Returns whether the line opens the top-level `on:` block.
+    fn opens_events(&self) -> bool { self.key == "on:" }
+
+    /// Returns whether the line is a sequence entry, and its value if so.
+    fn entry(&self) -> Option<&'a str> { self.trimmed.strip_prefix("- ").map(str::trim) }
+}
+
 /// Advances the scan by one line, returning any filter entry it starts.
-fn advance<'a>(line: &'a str, scan: Scan, head: &str) -> (Scan, Option<&'a str>) {
-    let indent = line.len() - line.trim_start().len();
-    let trimmed = line.trim();
-    let key = key_of(trimmed);
-
-    // The top-level `on:` block bounds every trigger, so the scan begins and
-    // ends with it rather than with the first two-space key it meets.
-    if indent == 0 {
-        return if key == "on:" {
-            (Scan::BetweenEvents, None)
-        } else {
-            (Scan::Done, None)
-        };
-    }
-
-    if matches!(scan, Scan::BeforeEvents | Scan::Done) {
-        return (scan, None);
-    }
-    // A two-space key inside `on:` either names the trigger under test or ends
-    // it, so it is judged before the per-state rules below.
-    if indent == 2 {
-        let next = if key.as_str() == head {
+fn advance<'a>(raw: &'a str, scan: Scan, head: &str) -> (Scan, Option<&'a str>) {
+    let line = Line::new(raw);
+    // Only the `on:` block and the trigger inside it move the scan; every other
+    // shape either holds position or ends it.
+    let structural = match scan {
+        Scan::BeforeEvents if line.indent == 0 && line.opens_events() => Some(Scan::BetweenEvents),
+        Scan::BeforeEvents | Scan::Done => None,
+        // A two-space key inside `on:` either names the trigger under test or
+        // ends it, so it is judged before the `paths:` rules below.
+        _ if line.indent == 2 => Some(if line.key == head {
             Scan::InTrigger
         } else {
             Scan::BetweenEvents
-        };
+        }),
+        _ => None,
+    };
+    if let Some(next) = structural {
         return (next, None);
     }
-    match (scan, key.as_str()) {
+    // A top-level key closes a block the scan had entered. Before `on:` is
+    // reached, header keys such as `name:` are simply not it, so the scan stays
+    // open rather than closing on the first one it meets.
+    if line.indent == 0 && scan != Scan::BeforeEvents {
+        return (Scan::Done, None);
+    }
+    match (scan, line.key.as_str()) {
         (Scan::InTrigger | Scan::InPaths, "paths:") => (Scan::InPaths, None),
         // The entry is returned from the original line, so its quotes and any
-        // `!` survive for the caller to interpret; `key` is only for matching.
-        (Scan::InPaths, _) => trimmed
-            .strip_prefix("- ")
-            .map_or((Scan::InTrigger, None), |name| {
-                (Scan::InPaths, Some(name.trim()))
-            }),
+        // `!` survive for the caller to interpret; the key is only for matching.
+        (Scan::InPaths, _) => line
+            .entry()
+            .map_or((Scan::InTrigger, None), |name| (Scan::InPaths, Some(name))),
         (Scan::InTrigger, _) => (Scan::InTrigger, None),
         (Scan::BetweenEvents, _) => (Scan::BetweenEvents, None),
         (Scan::BeforeEvents | Scan::Done, _) => (scan, None),

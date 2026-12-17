@@ -29,13 +29,16 @@ mod paths;
 mod property;
 #[path = "verus_wiring/reader.rs"]
 mod reader;
+#[path = "verus_wiring/recipe.rs"]
+mod recipe;
 #[path = "verus_wiring/shell.rs"]
 mod shell;
 #[path = "verus_wiring/workflow.rs"]
 mod workflow;
 
 use paths::Trigger;
-use reader::{Makefile, runs_prover};
+use reader::Makefile;
+use recipe::runs_prover;
 use workflow::Workflow;
 
 /// The repository-relative paths the workflow must watch: the proof files, the
