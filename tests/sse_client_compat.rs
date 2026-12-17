@@ -214,6 +214,70 @@ pub(crate) async fn read_chunks(addr: SocketAddr) -> Result<Vec<Bytes>, Box<dyn 
 
 #[rstest]
 #[tokio::test]
+async fn eventsource_stream_reads_the_same_events_from_one_chunk_and_single_bytes() -> TestResult {
+    // The client oracle is only sound if its result does not depend on how the
+    // bytes arrive, so check that before trusting it for any fixture. The
+    // lone-CR fixture is the one most likely to differ: a streaming parser
+    // cannot complete a lone-CR line until the next byte arrives.
+    for name in [
+        "openai_lf",
+        "openrouter_comments",
+        "crlf_event_field",
+        "multiline_interleaved_comment",
+        "sticky_id",
+    ] {
+        let fixture = Fixture::load(name)?;
+        let whole = events_of(fixture.transcript.clone()).await?;
+        let singles = events_of_single_bytes(&fixture.transcript).await?;
+        assert_eq!(
+            whole, singles,
+            "fixture {name}: the client must see the same events whatever the chunking",
+        );
+    }
+    Ok(())
+}
+
+/// Feeds one buffer to `eventsource-stream` and collects its events.
+async fn events_of(bytes: Vec<u8>) -> Result<Vec<ClientEvent>, Box<dyn Error>> {
+    client_events(vec![Bytes::from(bytes)]).await
+}
+
+/// Feeds each byte as its own chunk and collects the client's events.
+async fn events_of_single_bytes(bytes: &[u8]) -> Result<Vec<ClientEvent>, Box<dyn Error>> {
+    client_events(bytes.iter().map(|byte| Bytes::from(vec![*byte])).collect()).await
+}
+
+#[rstest]
+#[tokio::test]
+async fn raw_replay_of_the_lone_cr_fixture_is_transparent_to_the_client() -> TestResult {
+    // A lone-CR transcript is the plan's named quirk class. Raw mode must still
+    // replay it verbatim, and the client's view of that replay must match its
+    // view of the recorded bytes, whatever it does with an unterminated frame.
+    let fixture = Fixture::load("cr_only")?;
+    let (upstream_addr, upstream_shutdown) =
+        start_stub_upstream(fixture.transcript.clone()).await?;
+    let cassette = new_recorded_cassette()?;
+
+    let record_harness = start_record_harness(upstream_addr, &cassette).await?;
+    let record_view = client_events(read_chunks(record_harness.addr).await?).await?;
+    record_harness.shutdown().await?;
+    upstream_shutdown
+        .send(())
+        .map_err(|()| std::io::Error::other("stub upstream already stopped"))?;
+
+    let replay_harness = start_replay_harness(&cassette, StreamReplayMode::RawTranscript).await?;
+    let replay_view = client_events(read_chunks(replay_harness.addr).await?).await?;
+    replay_harness.shutdown().await?;
+
+    assert_eq!(
+        replay_view, record_view,
+        "the client must see raw replay of a lone-CR transcript exactly as it saw the upstream",
+    );
+    Ok(())
+}
+
+#[rstest]
+#[tokio::test]
 async fn eventsource_stream_cannot_decode_a_leading_bom() -> TestResult {
     // Recorded finding: `eventsource-stream` 0.2.3 slices its decoded string
     // at a byte offset without checking a character boundary, so a leading
