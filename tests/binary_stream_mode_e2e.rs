@@ -101,7 +101,8 @@ impl ReplayFixture {
     /// Creates the fixture directory and its cassette directory.
     fn new() -> Self {
         let directory = tempfile::tempdir().expect("fixture directory should be created");
-        std::fs::create_dir_all(directory.path().join("fixtures"))
+        open_utf8_dir(directory.path())
+            .create_dir_all("fixtures")
             .expect("cassette directory should be created");
         Self { directory }
     }
@@ -118,11 +119,12 @@ impl ReplayFixture {
 
     /// Writes an empty cassette so replay can load it.
     fn write_cassette(&self) {
-        std::fs::write(
-            self.directory.path().join("fixtures").join("default.json"),
-            "{\"format_version\":1,\"interactions\":[]}\n",
-        )
-        .expect("cassette should be written");
+        let directory = open_utf8_dir(self.directory.path());
+        let mut file = directory
+            .create("fixtures/default.json")
+            .expect("cassette should be created");
+        file.write_all(b"{\"format_version\":1,\"interactions\":[]}\n")
+            .expect("cassette should be written");
     }
 
     /// Builds a hermetic `replay` invocation for the fixture.

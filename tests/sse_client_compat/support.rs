@@ -12,12 +12,7 @@
 //! handwritten cassette would have to guess the exact body a client sends; a
 //! recording made by that client contains exactly the request it will repeat.
 
-use std::{
-    collections::BTreeMap,
-    error::Error,
-    net::SocketAddr,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, error::Error, net::SocketAddr};
 
 use axum::{
     Router,
@@ -27,6 +22,7 @@ use axum::{
     routing::post,
 };
 use camino::Utf8PathBuf;
+use cap_std::{ambient_authority, fs_utf8::Dir};
 use futures_util::stream;
 use spycatcher_harness::{
     HarnessConfig,
@@ -51,8 +47,12 @@ impl Fixture {
     ///
     /// Returns an error when the fixture file cannot be read.
     pub(crate) fn load(name: &'static str) -> Result<Self, Box<dyn Error>> {
-        let path = fixture_dir().join(format!("{name}.sse"));
-        let transcript = std::fs::read(&path)?;
+        // Open the capability at the fixture directory itself: it sits beside
+        // the test sources, outside the process working directory.
+        let root = Dir::open_ambient_dir(fixture_dir(), ambient_authority())?;
+        let mut file = root.open(format!("{name}.sse"))?;
+        let mut transcript = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut transcript)?;
         Ok(Self { transcript })
     }
 }
@@ -67,8 +67,11 @@ fn ambient_api_key_env() -> String {
 }
 
 /// Returns the directory holding the `.sse` fixtures.
-pub(crate) fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sse_transcripts")
+pub(crate) fn fixture_dir() -> String {
+    format!(
+        "{}/tests/fixtures/sse_transcripts",
+        env!("CARGO_MANIFEST_DIR")
+    )
 }
 
 /// A recorded cassette pair: the record harness's output and its directory.
@@ -192,7 +195,7 @@ pub(crate) async fn start_replay_harness(
 /// Returns an error when the temporary directory cannot be created.
 pub(crate) fn new_recorded_cassette() -> Result<RecordedCassette, Box<dyn Error>> {
     let directory = Utf8PathBuf::from(format!("target/sse-client-compat/{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&directory)?;
+    Dir::open_ambient_dir(".", ambient_authority())?.create_dir_all(&directory)?;
     Ok(RecordedCassette {
         directory,
         cassette_name: format!("cassette_{}", uuid::Uuid::new_v4()),

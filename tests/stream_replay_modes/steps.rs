@@ -7,6 +7,7 @@
 use std::error::Error;
 
 use camino::Utf8PathBuf;
+use cap_std::{ambient_authority, fs_utf8::Dir};
 use rstest_bdd_macros::{given, then, when};
 use spycatcher_harness::{
     HarnessConfig,
@@ -146,11 +147,12 @@ fn write_cassette(
 ) -> Result<(), Box<dyn Error>> {
     let path = unique_cassette_path("stream-mode");
     let cassette = build_cassette(transcript, events)?;
+    let root = Dir::open_ambient_dir(".", ambient_authority())?;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        root.create_dir_all(parent)?;
     }
-    let file = std::fs::File::create(&path)?;
-    cassette.write_to(file)?;
+    let file = root.create(&path)?;
+    cassette.write_to(file.into_std())?;
     replay_world.cassette_path.set(path);
     Ok(())
 }

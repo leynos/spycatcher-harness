@@ -6,7 +6,7 @@
 //! starts downloading a prover itself instead of delegating to the pinned
 //! runner.
 
-use std::{fs, path::Path};
+use cap_std::{ambient_authority, fs::Dir};
 
 /// Path to the Verus version pin.
 const VERSION_FILE: &str = "tools/verus/VERSION";
@@ -17,119 +17,163 @@ const PROVER_TOOLS_REF: &str = "tools/rust-prover-tools/REF";
 /// Make targets that must delegate through the pinned runner.
 const PROVER_TARGETS: [&str; 4] = ["verus-install", "verus", "verus-selftest", "verus-mutation"];
 
+/// The result of a read, which the tests propagate with `?`.
+type Read<T> = Result<T, Box<dyn std::error::Error>>;
+
 #[test]
 fn verus_version_pin_is_present_and_non_empty() {
-    let version = read(VERSION_FILE);
+    let version = read(VERSION_FILE).expect("read the Verus version pin");
+    assert_eq!(
+        version_pin_problem(&version),
+        None,
+        "{VERSION_FILE} must name exactly one Verus release",
+    );
+}
 
-    assert!(
-        !version.trim().is_empty(),
-        "{VERSION_FILE} must name a Verus release",
-    );
-    assert!(
-        !version.trim().contains(char::is_whitespace),
-        "{VERSION_FILE} must hold exactly one release name, got {version:?}",
-    );
+/// Names what is wrong with the version pin, or `None` when it is valid.
+fn version_pin_problem(version: &str) -> Option<String> {
+    if version.trim().is_empty() {
+        return Some(format!("{VERSION_FILE} is empty"));
+    }
+    if version.trim().contains(char::is_whitespace) {
+        return Some(format!(
+            "{VERSION_FILE} holds more than one name: {version:?}"
+        ));
+    }
+    None
 }
 
 #[test]
 fn checksum_file_covers_the_configured_archive() {
-    let version = read(VERSION_FILE);
-    let checksums = read(CHECKSUMS_FILE);
-    let expected_name = format!("verus-{}-x86-linux.zip", version.trim());
-
-    assert!(
-        checksums.contains(&expected_name),
-        "{CHECKSUMS_FILE} must carry a row for {expected_name}",
-    );
-    let row = checksums
-        .lines()
-        .find(|line| line.contains(&expected_name))
-        .expect("the checksum row must exist to parse it");
-    let digest = row.split_whitespace().next().unwrap_or_default();
+    let version = read(VERSION_FILE).expect("read the Verus version pin");
+    let checksums = read(CHECKSUMS_FILE).expect("read the checksum file");
     assert_eq!(
-        digest.len(),
-        64,
-        "the checksum for {expected_name} must be a SHA-256 hex digest, got {digest:?}",
+        checksum_problem(&version, &checksums),
+        None,
+        "{CHECKSUMS_FILE} must carry a well-formed row for the configured archive",
     );
-    assert!(
-        digest
-            .chars()
-            .all(|character| character.is_ascii_hexdigit()),
-        "the checksum for {expected_name} must be hexadecimal, got {digest:?}",
-    );
+}
+
+/// Names what is wrong with the checksum file, or `None` when it is valid.
+fn checksum_problem(version: &str, checksums: &str) -> Option<String> {
+    let expected_name = format!("verus-{}-x86-linux.zip", version.trim());
+    let Some(row) = checksums.lines().find(|line| line.contains(&expected_name)) else {
+        return Some(format!("no checksum row for {expected_name}"));
+    };
+    let digest = row.split_whitespace().next().unwrap_or_default();
+    if digest.len() != 64 {
+        return Some(format!(
+            "{expected_name} digest is not 64 characters: {digest:?}"
+        ));
+    }
+    if !digest
+        .chars()
+        .all(|character| character.is_ascii_hexdigit())
+    {
+        return Some(format!(
+            "{expected_name} digest is not hexadecimal: {digest:?}"
+        ));
+    }
+    None
 }
 
 #[test]
 fn prover_tools_ref_is_a_full_commit_hash() {
-    let reference = read(PROVER_TOOLS_REF);
-
+    let reference = read(PROVER_TOOLS_REF).expect("read the runner pin");
     assert_eq!(
-        reference.trim().len(),
-        40,
-        "{PROVER_TOOLS_REF} must pin a full 40-hex commit, got {reference:?}",
+        prover_ref_problem(&reference),
+        None,
+        "{PROVER_TOOLS_REF} must pin a full 40-hex commit",
     );
-    assert!(
-        reference
-            .trim()
-            .chars()
-            .all(|character| character.is_ascii_hexdigit()),
-        "{PROVER_TOOLS_REF} must be hexadecimal, got {reference:?}",
-    );
+}
+
+/// Names what is wrong with the runner pin, or `None` when it is valid.
+fn prover_ref_problem(reference: &str) -> Option<String> {
+    let trimmed = reference.trim();
+    if trimmed.len() != 40 {
+        return Some(format!(
+            "{PROVER_TOOLS_REF} is not 40 characters: {trimmed:?}"
+        ));
+    }
+    if !trimmed
+        .chars()
+        .all(|character| character.is_ascii_hexdigit())
+    {
+        return Some(format!(
+            "{PROVER_TOOLS_REF} is not hexadecimal: {trimmed:?}"
+        ));
+    }
+    None
 }
 
 #[test]
 fn proof_targets_delegate_to_the_pinned_runner() {
-    let makefile = read("Makefile");
-    let recipes = recipes_for(&makefile);
+    let makefile = read("Makefile").expect("read the Makefile");
+    assert_eq!(
+        proof_target_problem(&makefile),
+        None,
+        "each proof target must delegate to the pinned runner",
+    );
+}
 
+/// Names the first proof target that runs its own download, if any.
+fn proof_target_problem(makefile: &str) -> Option<String> {
+    let recipes = recipes_for(makefile);
     for target in PROVER_TARGETS {
-        let recipe = recipes
-            .get(target)
-            .unwrap_or_else(|| panic!("Makefile must define a {target} target"));
+        let Some(recipe) = recipes.get(target) else {
+            return Some(format!("Makefile has no {target} target"));
+        };
         for forbidden in ["curl", "unzip", "sha256sum", "rustup toolchain install"] {
-            assert!(
-                !recipe.contains(forbidden),
-                "{target} must not run {forbidden:?} itself; it delegates to $(PROVER_TOOLS)",
-            );
+            if recipe.contains(forbidden) {
+                return Some(format!("{target} runs {forbidden:?} itself"));
+            }
         }
     }
     for target in ["verus", "verus-selftest"] {
-        let recipe = recipes
-            .get(target)
-            .unwrap_or_else(|| panic!("Makefile must define a {target} target"));
-        assert!(
-            recipe.contains("VERUS_RUN") || recipe.contains("PROVER_TOOLS"),
-            "{target} must run through the pinned Verus runner",
-        );
+        let Some(recipe) = recipes.get(target) else {
+            return Some(format!("Makefile has no {target} target"));
+        };
+        if !(recipe.contains("VERUS_RUN") || recipe.contains("PROVER_TOOLS")) {
+            return Some(format!("{target} does not run through the pinned runner"));
+        }
     }
+    None
 }
 
 #[test]
 fn verus_is_not_part_of_the_fast_local_gate() {
-    let makefile = read("Makefile");
-    let all_line = makefile
-        .lines()
-        .find(|line| line.starts_with("all:"))
-        .expect("the Makefile must define the comprehensive `all` target");
+    let makefile = read("Makefile").expect("read the Makefile");
+    assert_eq!(
+        gate_separation_problem(&makefile),
+        None,
+        "the proof and client targets must stay out of `all`",
+    );
+}
+
+/// Names a proof or client target that `all` would run, if any.
+fn gate_separation_problem(makefile: &str) -> Option<String> {
+    let all_line = makefile.lines().find(|line| line.starts_with("all:"))?;
     for target in [
         "verus",
         "verus-selftest",
         "verus-mutation",
         "test-sse-clients",
     ] {
-        assert!(
-            !all_line.split_once(':').is_some_and(|(_, prerequisites)| {
-                prerequisites.split_whitespace().any(|name| name == target)
-            }),
-            "{target} must stay out of `all`; it needs a separate toolchain or network",
-        );
+        let is_prerequisite = all_line.split_once(':').is_some_and(|(_, prerequisites)| {
+            prerequisites.split_whitespace().any(|name| name == target)
+        });
+        if is_prerequisite {
+            return Some(format!("`all` runs {target}"));
+        }
     }
+    None
 }
 
-/// Reads a repository file, failing the test with its path when missing.
-fn read(relative: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
-    fs::read_to_string(&path).unwrap_or_else(|error| panic!("cannot read {relative}: {error}"))
+/// Reads a repository file through a capability rooted at the crate manifest
+/// directory, as the repository's other contract tests do.
+fn read(relative: &str) -> Read<String> {
+    let root = Dir::open_ambient_dir(env!("CARGO_MANIFEST_DIR"), ambient_authority())?;
+    Ok(root.read_to_string(relative)?)
 }
 
 /// Maps each Make target name to its recipe body (tab-indented lines).

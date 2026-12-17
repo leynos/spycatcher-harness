@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+use cap_std::{ambient_authority, fs_utf8::Dir};
 use rstest::rstest;
 use spycatcher_harness::config::StreamReplayMode;
 use tokio::time::timeout;
@@ -82,7 +83,25 @@ async fn run_python_sdk(addr: std::net::SocketAddr) -> Result<serde_json::Value,
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sse_clients/openai_python_stream.py");
     let output_file = tempfile::NamedTempFile::new()?;
-    let output_path = output_file.path().to_path_buf();
+    let output_path = output_file
+        .path()
+        .to_str()
+        .ok_or_else(|| std::io::Error::other("temporary path should be UTF-8"))?
+        .to_owned();
+    // The file lives in the system temporary directory, outside the process
+    // working directory, so the capability is rooted at its parent.
+    let output_directory = output_file
+        .path()
+        .parent()
+        .and_then(std::path::Path::to_str)
+        .ok_or_else(|| std::io::Error::other("temporary directory should be UTF-8"))?
+        .to_owned();
+    let output_name = output_file
+        .path()
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| std::io::Error::other("temporary file name should be UTF-8"))?
+        .to_owned();
     let mut command = Command::new("uv");
     command
         .arg("run")
@@ -119,6 +138,9 @@ async fn run_python_sdk(addr: std::net::SocketAddr) -> Result<serde_json::Value,
         ))
         .into());
     }
-    let contents = std::fs::read(&output_path)?;
+    let root = Dir::open_ambient_dir(&output_directory, ambient_authority())?;
+    let mut file = root.open(&output_name)?;
+    let mut contents = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut contents)?;
     Ok(serde_json::from_slice(&contents)?)
 }
