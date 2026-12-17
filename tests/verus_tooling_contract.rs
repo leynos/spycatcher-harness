@@ -116,28 +116,53 @@ fn proof_targets_delegate_to_the_pinned_runner() {
     );
 }
 
+/// Commands a proof target must never run itself; it delegates to the runner.
+const FORBIDDEN_RECIPE_COMMANDS: [&str; 4] =
+    ["curl", "unzip", "sha256sum", "rustup toolchain install"];
+
+/// Targets that must name the pinned runner.
+const DELEGATING_TARGETS: [&str; 2] = ["verus", "verus-selftest"];
+
 /// Names the first proof target that runs its own download, if any.
 fn proof_target_problem(makefile: &str) -> Option<String> {
     let recipes = recipes_for(makefile);
-    for target in PROVER_TARGETS {
-        let Some(recipe) = recipes.get(target) else {
-            return Some(format!("Makefile has no {target} target"));
-        };
-        for forbidden in ["curl", "unzip", "sha256sum", "rustup toolchain install"] {
-            if recipe.contains(forbidden) {
-                return Some(format!("{target} runs {forbidden:?} itself"));
-            }
-        }
+    let download_problem = PROVER_TARGETS
+        .iter()
+        .find_map(|target| forbidden_command_problem(&recipes, target));
+    download_problem.or_else(|| {
+        DELEGATING_TARGETS
+            .iter()
+            .find_map(|target| delegation_problem(&recipes, target))
+    })
+}
+
+/// Names a command `target` runs itself, or a missing target.
+fn forbidden_command_problem(
+    recipes: &std::collections::BTreeMap<String, String>,
+    target: &str,
+) -> Option<String> {
+    let Some(recipe) = recipes.get(target) else {
+        return Some(format!("Makefile has no {target} target"));
+    };
+    FORBIDDEN_RECIPE_COMMANDS
+        .iter()
+        .find(|command| recipe.contains(**command))
+        .map(|command| format!("{target} runs {command:?} itself"))
+}
+
+/// Names how `target` fails to delegate to the pinned runner, if it does.
+fn delegation_problem(
+    recipes: &std::collections::BTreeMap<String, String>,
+    target: &str,
+) -> Option<String> {
+    let Some(recipe) = recipes.get(target) else {
+        return Some(format!("Makefile has no {target} target"));
+    };
+    if recipe.contains("VERUS_RUN") || recipe.contains("PROVER_TOOLS") {
+        None
+    } else {
+        Some(format!("{target} does not run through the pinned runner"))
     }
-    for target in ["verus", "verus-selftest"] {
-        let Some(recipe) = recipes.get(target) else {
-            return Some(format!("Makefile has no {target} target"));
-        };
-        if !(recipe.contains("VERUS_RUN") || recipe.contains("PROVER_TOOLS")) {
-            return Some(format!("{target} does not run through the pinned runner"));
-        }
-    }
-    None
 }
 
 #[test]
