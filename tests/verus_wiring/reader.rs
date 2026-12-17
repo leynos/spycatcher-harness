@@ -269,14 +269,38 @@ pub fn invokes_prover_tools(command: &str) -> bool {
 
 /// Returns whether a recipe line runs the prover rather than printing it.
 ///
-/// A recipe that starts with `echo` (or Make's silent `@echo`) only prints its
-/// arguments. The real command runs a variable expansion (`$(PROVER_TOOLS)`) or
-/// the CLI name itself, followed by `verus run`.
+/// Only the prover CLI can run the verifier, so the recipe must start with it —
+/// `$(PROVER_TOOLS)` or `prover-tools` — and `verus run` must follow. A recipe
+/// that merely contains those two adjacent words, such as `@printf verus run`
+/// or `@true verus run`, prints or does nothing instead, so it is not evidence.
+/// Make's `-` prefix ignores the recipe's exit status, which masks a failed
+/// proof, and a shell separator makes the call one command among several, so
+/// both are rejected too.
 pub fn runs_prover(line: &str) -> bool {
     let command = line.trim_start_matches('@').trim_start();
-    let words: Vec<&str> = command.split_whitespace().collect();
-    if words.first().is_some_and(|word| *word == "echo") {
+    // `-` tells Make to ignore this recipe's failure; `@` only silences it.
+    if command.starts_with('-') {
         return false;
     }
-    words.windows(2).any(|pair| pair == ["verus", "run"])
+    let words: Vec<&str> = command.split_whitespace().collect();
+    if words.iter().any(|word| contains_separator(word)) {
+        return false;
+    }
+    let Some(cli) = words.first() else {
+        return false;
+    };
+    let is_cli = *cli == "prover-tools" || cli.starts_with("$(") && cli.contains("PROVER_TOOLS");
+    is_cli && words.windows(2).any(|pair| pair == ["verus", "run"])
+}
+
+/// Returns whether a word carries a shell control operator, glued or spaced.
+///
+/// `make verus ||true` and `make verus || true` mask a failure identically, so
+/// the check inspects the text rather than requiring whitespace around it.
+pub fn contains_separator(word: &str) -> bool {
+    word.contains("||")
+        || word.contains("&&")
+        || word.contains(';')
+        || word.contains('|')
+        || word.contains('&')
 }

@@ -29,6 +29,8 @@ mod paths;
 mod property;
 #[path = "verus_wiring/reader.rs"]
 mod reader;
+#[path = "verus_wiring/shell.rs"]
+mod shell;
 #[path = "verus_wiring/workflow.rs"]
 mod workflow;
 
@@ -163,11 +165,18 @@ fn covers(filter: &str, wanted: &str) -> bool {
 /// GitHub evaluates the list in order and a later `!pattern` removes what an
 /// earlier positive matched, so excluding `verus/smoke/**` stops a change to
 /// the proof from re-running it even though `'verus/**'` is still listed.
+///
+/// The negative must reach the watched prefix on a path boundary. A sibling
+/// such as `!verus-archive/**` shares the leading characters but names a
+/// different directory, so it excludes nothing under `verus/`.
 fn excludes(filter: &str, wanted: &str) -> bool {
     let target = unquote(wanted).trim_end_matches("/**");
-    unquote(filter)
-        .strip_prefix('!')
-        .is_some_and(|negative| negative.starts_with(target))
+    unquote(filter).strip_prefix('!').is_some_and(|negative| {
+        negative == target
+            || negative
+                .strip_prefix(target)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
 /// Requires a trigger's filters to be present and to cover every watched path.

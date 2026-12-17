@@ -4,7 +4,7 @@
 //! cannot stand in for a `run:` command. The path filters that decide whether a
 //! change triggers the workflow live in the path module.
 
-use crate::paths::Trigger;
+use crate::{paths::Trigger, shell::Command};
 
 /// One line of workflow text.
 #[derive(Clone, Copy)]
@@ -95,6 +95,26 @@ enum StepValue<'a> {
 /// expression or a context check fails closed.
 fn blocks(key: &str) -> bool { key.starts_with("if:") && !is_true(key) }
 
+/// Returns whether a job-level key stops the job from producing evidence.
+///
+/// A condition that is not exactly true, or a `continue-on-error` that is not
+/// exactly false, both mean a failed proof would still read as a passing run.
+fn stops_the_job(key: &str) -> bool { blocks(key) || tolerates_failure(key) }
+
+/// Returns whether a field tolerates failure, so a failed proof still passes.
+///
+/// `continue-on-error: true` keeps the step or job green when the verifier
+/// fails, which hides a broken proof exactly as a skipped step does. An absent
+/// value, or an explicit `false`, runs normally.
+fn tolerates_failure(key: &str) -> bool {
+    let Some(setting) = key.strip_prefix("continue-on-error:") else {
+        return false;
+    };
+    let bare = setting.trim().trim_matches(['"', '\'']);
+    // Only an explicit false is safe; anything else fails closed.
+    !matches!(bare, "false" | "${{ false }}")
+}
+
 /// One workflow step: its `- ` line and every deeper line that belongs to it.
 ///
 /// A step's `if:` can follow its `run:` or `uses:` on a later line, so recording
@@ -117,24 +137,49 @@ impl<'a> Step<'a> {
     }
 
     /// Returns whether a line continues this step rather than ending it.
-    fn accepts(&self, line: Text<'a>) -> bool { !line.starts_step() && line.indent() > self.indent }
+    ///
+    /// A blank or comment-only line is part of no step and ends none either,
+    /// so a condition after one still belongs to the step above it.
+    fn accepts(&self, line: Text<'a>) -> bool {
+        line.is_inert() || (!line.starts_step() && line.indent() > self.indent)
+    }
 
     /// Adds a continuation line.
     fn push(&mut self, line: Text<'a>) { self.lines.push(line); }
 
     /// Returns whether the step's own condition lets it run.
-    fn executes(&self) -> bool { !self.lines.iter().any(|line| blocks(line.key_text())) }
+    ///
+    /// A step that ignores failure is no evidence either: the proof could fail
+    /// and the run would still be green.
+    fn executes(&self) -> bool { !self.lines.iter().any(|line| stops_the_job(line.key_text())) }
 
     /// Records the step's `run:` and `uses:` values, skipping block bodies.
+    ///
+    /// Only a direct field of the step mapping counts. A value nested under a
+    /// sibling key such as `env:` is data the step passes to a command, never a
+    /// command itself, so `env: { run: make verus }` is not evidence.
     fn record_into(&self, commands: &mut Vec<String>, uses: &mut Vec<String>) {
         let mut scalar: Option<usize> = None;
         for line in &self.lines {
-            if scalar.is_some_and(|open| line.indent() > open) {
+            // A block body runs until the indentation returns to its key, so a
+            // line deeper than the open scalar is data, not a field.
+            let is_body = scalar.is_some_and(|open| line.indent() > open);
+            if line.is_inert() || is_body {
                 continue;
             }
             scalar = line.opens_block_scalar().then_some(line.indent());
-            record_line(*line, commands, uses);
+            if self.is_direct_field(*line) {
+                record_line(*line, commands, uses);
+            }
         }
+    }
+
+    /// Returns whether the line is a direct field of the step mapping.
+    ///
+    /// The step's own keys sit at one indent below its `- ` line, or beside it
+    /// on the same physical line. Anything deeper is nested under a key.
+    fn is_direct_field(&self, line: Text<'_>) -> bool {
+        line.starts_step() || line.indent() == self.indent + 2
     }
 }
 
@@ -152,7 +197,12 @@ impl<'a> Job<'a> {
     fn new(first: Text<'a>) -> Self { Self { lines: vec![first] } }
 
     /// Returns whether the line belongs to this job rather than starting one.
-    fn accepts(line: Text<'a>) -> bool { line.starts_step() || line.indent() > 2 }
+    ///
+    /// A blank or comment-only line changes nothing, so it must not end the
+    /// job: a step's `if:` on the far side of one still conditions that step.
+    fn accepts(line: Text<'a>) -> bool {
+        line.is_inert() || line.starts_step() || line.indent() > 2
+    }
 
     /// Adds a line of the job body.
     fn push(&mut self, line: Text<'a>) { self.lines.push(line); }
@@ -164,12 +214,21 @@ impl<'a> Job<'a> {
     fn executes(&self) -> bool {
         let mut step_indent: Option<usize> = None;
         for line in &self.lines {
+            // A blank or comment line neither ends a step nor conditions a job,
+            // so the step scope has to survive it; otherwise a step's own `if:`
+            // below a blank line would read as the job's condition.
+            if line.is_inert() {
+                continue;
+            }
             if line.starts_step() {
                 step_indent = Some(line.indent());
                 continue;
             }
             step_indent = step_indent.filter(|open| line.indent() > *open);
-            if step_indent.is_none() && blocks(line.key_text()) {
+            // Inside a step the line conditions that step, which its own
+            // `executes` judges, so only job-level lines are read here.
+            let is_job_level = step_indent.is_none();
+            if is_job_level && stops_the_job(line.key_text()) {
                 return false;
             }
         }
@@ -283,86 +342,5 @@ impl Workflow {
     /// grammar stay separate concerns.
     pub fn paths(&self, trigger: Trigger) -> Vec<&str> {
         crate::paths::entries(&self.text, trigger)
-    }
-}
-
-/// One whitespace-delimited word of a shell command.
-#[derive(Clone, Copy)]
-struct Word<'a>(&'a str);
-
-impl Word<'_> {
-    /// Returns whether the word is a shell `NAME=value` assignment.
-    fn is_assignment(self) -> bool {
-        self.0.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
-        })
-    }
-
-    /// Returns whether the word may precede a command without being the command.
-    fn is_prefix(self) -> bool { self.0.starts_with('-') || self.is_assignment() }
-
-    /// Returns whether the word is a Make option that only prints the recipe.
-    ///
-    /// `-n`, `--just-print`, `--dry-run`, `--recon`, and `-q`/`--question` all
-    /// stop Make from executing the target. Make also accepts these bundled with
-    /// other single-letter flags, so `-sn`, `-nq`, and `-kn` suppress just as
-    /// surely as `-n` alone: every letter of a short-option cluster counts.
-    fn suppresses_execution(self) -> bool {
-        if matches!(
-            self.0,
-            "--just-print" | "--dry-run" | "--recon" | "--question"
-        ) {
-            return true;
-        }
-        // A short cluster such as `-sn` holds `s` (silent) and `n` (dry run);
-        // only `n` and `q` stop execution, so every letter is inspected.
-        self.0
-            .strip_prefix('-')
-            .filter(|flags| !flags.starts_with('-'))
-            .is_some_and(|flags| flags.chars().any(|letter| matches!(letter, 'n' | 'q')))
-    }
-
-    /// Returns whether the word separates shell commands, so what follows is a
-    /// second command whose failure the first line may mask.
-    fn is_separator(self) -> bool { matches!(self.0, "||" | "&&" | "|" | ";" | "&") }
-}
-
-/// A shell command line, split into words.
-#[derive(Clone, Copy)]
-pub struct Command<'a>(&'a str);
-
-impl<'a> Command<'a> {
-    /// Wraps a command line.
-    pub fn new(text: &'a str) -> Self { Self(text) }
-
-    /// Returns the words, without Make's silent `@`.
-    fn words(self) -> Vec<Word<'a>> {
-        self.0
-            .split_whitespace()
-            .map(|word| Word(word.trim_start_matches('@')))
-            .collect()
-    }
-
-    /// Returns whether the command invokes `make` on `target` as its own act.
-    ///
-    /// The words are compared, so `echo make verus` prints the call without
-    /// making it and does not count: every word before `make` must be an option
-    /// or a `NAME=value` assignment. A shell separator makes the call one
-    /// command among several, where `make verus || true` masks a failed proof,
-    /// so a line carrying one is not evidence either. `-n`, `--dry-run` and
-    /// their short-option clusters only print the recipe, so they do not count.
-    pub fn invokes_make(self, target: &str) -> bool {
-        let words = self.words();
-        if words.iter().any(|word| word.is_separator()) {
-            return false;
-        }
-        let Some(at) = words.iter().position(|word| word.0 == "make") else {
-            return false;
-        };
-        let prefix_is_shell_free = words.iter().take(at).all(|word| word.is_prefix());
-        // `make verus -sn` and `make -sn verus` both suppress, so every word is
-        // inspected rather than only those after the target.
-        let executes = !words.iter().any(|word| word.suppresses_execution());
-        prefix_is_shell_free && executes && words.get(at + 1).is_some_and(|next| next.0 == target)
     }
 }

@@ -189,6 +189,9 @@ proptest! {
     #[test]
     fn a_separated_make_never_counts(suffix in prop::sample::select(vec![
         "|| true", "&& true", "; true", "| cat", "& true",
+        // The same operators with no surrounding whitespace, which a reader
+        // that compared whole words would miss.
+        "||true", "&&true", ";true", "|cat", "&true",
     ])) {
         let command = format!("make verus {suffix}");
         let problem = wiring_problem(&Wiring::new(
