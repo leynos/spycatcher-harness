@@ -25,6 +25,8 @@ use metrics::{
 pub(crate) struct StreamMetricRecorder {
     /// Every counter increment captured in emission order.
     counters: Arc<Mutex<Vec<(Key, u64)>>>,
+    /// Every histogram observation captured in emission order.
+    histograms: Arc<Mutex<Vec<(Key, f64)>>>,
 }
 
 impl StreamMetricRecorder {
@@ -86,8 +88,46 @@ impl Recorder for StreamMetricRecorder {
 
     fn register_gauge(&self, _key: &Key, _metadata: &Metadata<'_>) -> Gauge { Gauge::noop() }
 
-    fn register_histogram(&self, _key: &Key, _metadata: &Metadata<'_>) -> Histogram {
-        Histogram::noop()
+    fn register_histogram(&self, key: &Key, _metadata: &Metadata<'_>) -> Histogram {
+        Histogram::from_arc(Arc::new(StreamMetricHistogram {
+            key: key.clone(),
+            histograms: Arc::clone(&self.histograms),
+        }))
+    }
+}
+
+impl StreamMetricRecorder {
+    /// Returns the recorded values for `metric_name`, in observation order.
+    ///
+    /// For example, one `spycatcher.replay.stream.events` observation of 3
+    /// yields `[3.0]`; an empty result means the histogram never fired.
+    pub(crate) fn histogram_values(&self, metric_name: &str) -> Vec<f64> {
+        let histograms = match self.histograms.lock() {
+            Ok(histograms) => histograms,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        histograms
+            .iter()
+            .filter(|(key, _)| key.name() == metric_name)
+            .map(|(_, value)| *value)
+            .collect()
+    }
+}
+
+/// Histogram handle that appends each observation to the shared record.
+struct StreamMetricHistogram {
+    /// Key identifying the metric and its labels.
+    key: Key,
+    /// Shared append-only record of observations.
+    histograms: Arc<Mutex<Vec<(Key, f64)>>>,
+}
+
+impl metrics::HistogramFn for StreamMetricHistogram {
+    fn record(&self, value: f64) {
+        match self.histograms.lock() {
+            Ok(mut histograms) => histograms.push((self.key.clone(), value)),
+            Err(poisoned) => poisoned.into_inner().push((self.key.clone(), value)),
+        }
     }
 }
 

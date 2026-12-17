@@ -59,7 +59,7 @@ fn log_render(transcript: &Bytes, ends: &[usize], event_count: usize, labels: &R
         event_count = event_count,
         byte_len = transcript.len(),
         frame_count = ends.len(),
-        is_event_aligned = is_final_frame_a_dispatch(ends, transcript.len()),
+        is_event_aligned = is_final_frame_a_dispatch(transcript),
         route = labels.route,
         protocol = labels.protocol,
         mode = MODE_REPLAY,
@@ -77,15 +77,16 @@ fn streamed_body(transcript: &Bytes, ends: &[usize]) -> Body {
 
 /// Reports whether the transcript's final frame ends on a dispatch boundary.
 ///
-/// A transcript whose last event is incomplete ends its final frame at the end
-/// of input rather than at a blank line. Recording this in the span lets an
-/// operator recognise a faithfully replayed truncated recording without
-/// logging any transcript content.
-const fn is_final_frame_a_dispatch(ends: &[usize], length: usize) -> bool {
-    match ends.split_last() {
-        Some((last, _)) if *last == length && length > 0 => ends.len() > 1,
-        Some(_) | None => false,
-    }
+/// A dispatch boundary is the end of an empty line, so it follows a line feed,
+/// or a carriage return that is not the first half of a CRLF. A transcript
+/// whose last event is incomplete ends at the end of input instead. Recording
+/// this in the span lets an operator recognise a faithfully replayed truncated
+/// recording without logging any transcript content.
+const fn is_final_frame_a_dispatch(transcript: &[u8]) -> bool {
+    // A line feed always ends a line, and a carriage return ends one unless it
+    // is the first half of a CRLF; the transcript cannot end mid-CRLF, since a
+    // CRLF's own LF would then be the last byte.
+    matches!(transcript.last(), Some(&b'\n' | &b'\r'))
 }
 
 /// Slices `bytes` into the frames described by `ends`.

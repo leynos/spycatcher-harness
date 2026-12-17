@@ -138,6 +138,11 @@ async fn raw_framed_delivery_is_recorded_with_the_event_count() {
         (1, 1),
         "raw framing must increment the delivery counter exactly once",
     );
+    assert_eq!(
+        recorder.histogram_values("spycatcher.replay.stream.events"),
+        vec![7.0],
+        "the recorded event count must reach the histogram through the real emitter",
+    );
 }
 
 #[rstest]
@@ -158,18 +163,22 @@ async fn rendered_body_equals_the_transcript_byte_for_byte() {
 }
 
 #[rstest]
-fn final_frame_dispatch_detection_separates_complete_from_truncated() {
-    assert!(
-        !is_final_frame_a_dispatch(&[9], 9),
-        "a single frame on a complete transcript is not a dispatch-only final frame",
-    );
-    assert!(
-        is_final_frame_a_dispatch(&[9, 18], 18),
-        "a later dispatch before the final end marks the transcript as event aligned",
-    );
-    assert!(
-        !is_final_frame_a_dispatch(&[], 0),
-        "an empty transcript has no dispatch final frame",
+#[case::lf_blank_line(b"data: a\n\n", true)]
+#[case::crlf_blank_line(b"data: a\r\n\r\n", true)]
+#[case::lone_cr_blank_line(b"data: a\r\r", true)]
+#[case::single_frame_is_still_aligned(b"data: a\n\n", true)]
+#[case::truncated_event(b"data: a", false)]
+#[case::truncated_after_cr(b"data: a\r\n\r", true)]
+#[case::empty(b"", false)]
+fn final_frame_dispatch_detection_reads_the_transcript_boundary(
+    #[case] transcript: &[u8],
+    #[case] expected: bool,
+) {
+    assert_eq!(
+        is_final_frame_a_dispatch(transcript),
+        expected,
+        "the diagnostic must reflect whether {:?} ends a line",
+        String::from_utf8_lossy(transcript),
     );
 }
 

@@ -104,6 +104,35 @@ async fn build_replay_response_streams_a_transcript_with_event_stream_content_ty
 
 #[rstest::rstest]
 #[tokio::test]
+async fn transcript_replay_drops_recorded_framing_headers() {
+    let response = ReplayResponse {
+        status: 200,
+        headers: vec![
+            ("content-type".to_owned(), "text/event-stream".to_owned()),
+            ("content-length".to_owned(), "5".to_owned()),
+            ("transfer-encoding".to_owned(), "chunked".to_owned()),
+        ],
+        body: ReplayBody::Transcript(RawTranscriptBody {
+            bytes: b"data: a\n\n".to_vec(),
+            event_count: 1,
+        }),
+    };
+
+    let built = build_replay_response(response, &labels());
+
+    assert!(
+        built.headers().get("content-length").is_none(),
+        "a transcript body is framed by the adapter, so a recorded content-length must not survive",
+    );
+    assert!(
+        built.headers().get("transfer-encoding").is_none(),
+        "a transcript body is framed by the adapter, so a recorded transfer-encoding must not \
+         survive",
+    );
+}
+
+#[rstest::rstest]
+#[tokio::test]
 async fn stream_modes_share_the_envelope_and_differ_only_in_framing() -> TestResult {
     let transcript = b"event: chunk\r\ndata:{\"choices\":[]}\r\n\r\n: OPENROUTER PROCESSING\r\n\r\ndata: [DONE]\r\n\r\n";
     let events = vec![

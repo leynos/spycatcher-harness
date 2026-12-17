@@ -123,15 +123,24 @@ fn build_replay_response(
         headers,
         body: replay_body,
     } = response;
-    let (is_stream, axum_body) = match replay_body {
-        ReplayBody::OneShot(bytes) => (false, axum::body::Body::from(bytes)),
-        ReplayBody::Events(events) => (true, build_stream_body(events, labels)),
-        ReplayBody::Transcript(transcript) => (true, build_transcript_body(transcript, labels)),
+    let (is_stream, is_adapter_framed, axum_body) = match replay_body {
+        ReplayBody::OneShot(bytes) => (false, false, axum::body::Body::from(bytes)),
+        ReplayBody::Events(events) => (true, true, build_stream_body(events, labels)),
+        ReplayBody::Transcript(transcript) => {
+            (true, true, build_transcript_body(transcript, labels))
+        }
     };
     let mut built = Response::new(axum_body);
     *built.status_mut() = replay_status_code(status);
     let mut has_content_type = false;
     for (name, value) in headers {
+        // A stream body's length and transfer encoding are produced by the
+        // adapter that frames it. A recorded value would contradict the actual
+        // body: a wrong content-length truncates it, and a recorded chunked
+        // encoding double-frames it. Drop both for stream responses.
+        if is_adapter_framed && is_framing_header(&name) {
+            continue;
+        }
         add_replay_header(&mut built, &mut has_content_type, &name, &value);
     }
     if is_stream && !has_content_type {
@@ -140,6 +149,14 @@ fn build_replay_response(
             .insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
     }
     built
+}
+
+/// Reports whether `name` is an HTTP message-framing header.
+///
+/// These describe the transfer of a body, not the response itself, so a
+/// recorded value cannot be replayed alongside a body the adapter frames.
+const fn is_framing_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("transfer-encoding")
 }
 
 /// Appends a valid replay header and records whether it supplies the content type.
