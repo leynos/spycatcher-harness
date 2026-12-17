@@ -60,12 +60,6 @@ jobs:
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7
         with:
           globs: '**/*.md'
-      - name: SSE client compatibility
-        # The OpenAI Python SDK check needs uv downloads on first run and is
-        # deliberately outside `make test`, so a slow or unavailable PyPI
-        # cannot redden the main suite.
-        run: make test-sse-clients
-        timeout-minutes: 15
       - name: Validate Mermaid diagrams
         run: make nixie
       - name: Install Whitaker
@@ -76,6 +70,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends mold
+      - name: SSE client compatibility
+        # The OpenAI Python SDK check needs uv downloads on first run and is
+        # deliberately outside `make test`, so a slow or unavailable PyPI
+        # cannot redden the main suite. It runs after `mold` is installed
+        # because `GATE_RUSTFLAGS` links with it.
+        run: make test-sse-clients
+        timeout-minutes: 15
       - name: Install the YAML lint tools
         uses: leynos/shared-actions/.github/actions/install-yaml-lint@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
       - name: Lint
