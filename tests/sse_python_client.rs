@@ -88,56 +88,56 @@ async fn openai_python_sdk_is_transparent_to_raw_replay(
 /// must be the same through raw replay, and it must not be silent success with
 /// no content and no error.
 fn assert_sdk_content(fixture_name: &str, result: &serde_json::Value) {
+    assert_eq!(
+        sdk_content_problem(fixture_name, result),
+        None,
+        "fixture {fixture_name}: the SDK outcome must match the recorded expectation",
+    );
+}
+
+/// Names how `result` differs from this fixture's recorded expectation.
+///
+/// Returns `Some` with a description on any mismatch, so the assertion lives
+/// in the test and this helper never panics.
+fn sdk_content_problem(fixture_name: &str, result: &serde_json::Value) -> Option<String> {
     // Expectations recorded from the pinned SDK's own output, not guessed. The
     // synthetic fixtures are not schema-complete chunks, so the SDK's precise
     // reaction to each is part of the fixture's defined behaviour, and raw
     // replay must reproduce it exactly.
-    let chunks = result
-        .get("chunks")
-        .and_then(serde_json::Value::as_array)
-        .unwrap_or_else(|| panic!("fixture {fixture_name}: the SDK result has no chunk list"));
+    let Some(chunks) = result.get("chunks").and_then(serde_json::Value::as_array) else {
+        return Some("the SDK result has no chunk list".to_owned());
+    };
     let observed: Vec<&str> = chunks
         .iter()
         .filter_map(serde_json::Value::as_str)
         .collect();
     let error = result.get("error").and_then(serde_json::Value::as_str);
 
-    match fixture_name {
+    let (expected_chunks, expected_error): (&[&str], Option<&str>) = match fixture_name {
         // Clean streams: the SDK yields the deltas and completes.
-        "openai_lf" => assert_eq!(
-            observed,
-            vec!["Hello", " world"],
-            "the LF fixture must yield its two deltas",
-        ),
-        "crlf_event_field" => assert_eq!(
-            observed,
-            vec!["Hi"],
-            "the CRLF fixture must yield its one delta despite the event field",
-        ),
-        "sticky_id" => assert_eq!(
-            observed,
-            vec!["A"],
-            "the sticky-id fixture must yield its delta",
-        ),
+        "openai_lf" => (&["Hello", " world"], None),
+        "crlf_event_field" => (&["Hi"], None),
+        "sticky_id" => (&["A"], None),
         // A mid-stream error chunk makes the SDK raise.
-        "openrouter_comments" => assert_eq!(
-            error,
-            Some("APIError"),
-            "the error chunk must surface as an API error",
-        ),
+        "openrouter_comments" => (&[], Some("APIError")),
         // Two data lines in one event are not valid JSON, so the SDK raises.
-        "multiline_interleaved_comment" => assert_eq!(
-            error,
-            Some("JSONDecodeError"),
-            "a multi-line data payload must surface as a decode error",
-        ),
-        // The BOM is not valid JSON either; the SDK stops with no error class.
-        "bom" => assert!(
-            observed.is_empty(),
-            "the BOM fixture yields no deltas through this SDK",
-        ),
-        other => panic!("no expectations recorded for fixture {other}"),
+        "multiline_interleaved_comment" => (&[], Some("JSONDecodeError")),
+        // The BOM is not valid JSON either; the SDK stops without a class.
+        "bom" => (&[], None),
+        other => return Some(format!("no expectations recorded for fixture {other}")),
+    };
+
+    if observed != expected_chunks {
+        return Some(format!(
+            "expected deltas {expected_chunks:?}, observed {observed:?}"
+        ));
     }
+    if error != expected_error {
+        return Some(format!(
+            "expected error {expected_error:?}, observed {error:?}"
+        ));
+    }
+    None
 }
 
 /// Runs the `OpenAI` Python SDK once against `addr` and returns its JSON output.
