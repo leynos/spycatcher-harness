@@ -77,8 +77,8 @@ entrypoint, and optional suite-local step, world, fixture, and helper modules.
   per-frame events concatenate to the whole transcript's events.
 - `verus/lib.rs` — the intended deductive proof for all lengths, plus
   `verus/sse_frames_witnesses.rs`. The proof does not verify today: the
-  supporting lemmas do, but the loop invariant and the postconditions do not,
-  so `make verus` is a developer tool and not a gate.
+  supporting lemmas do, but the loop invariant and the postconditions do not, so
+  `make verus` is a developer tool and not a gate.
 
 ### Representative streaming clients
 

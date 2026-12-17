@@ -372,6 +372,18 @@ file-level plan in `Plan of work`.
 
 ## Surprises & discoveries
 
+- Observation (2026-12-17): the measured delta exceeds three plan tolerances.
+  Against the live base `d88575d`, `git diff --numstat` reports 88 non-plan
+  files (limit 60), 6,636 added and 250 deleted lines, with 5,741 net code
+  lines (limit 3,600) and 544 net documentation lines. Evidence: the same
+  command CodeRabbit cited, excluding this plan. Impact: the plan directs an
+  escalation rather than silent acceptance. The excess is real work the plan
+  itself specifies - the exhaustive three-way kernel enumeration, the wire
+  framing suite, the Python record-then-replay driver, the Verus scaffolding
+  and its tooling contract test - but the limit still requires the user's
+  explicit acceptance. Recorded here, raised on the PR, and awaiting the user's
+  decision before merge.
+
 - Observation: the existing byte-equality stream test cannot distinguish the
   two modes. Evidence: `tests/chat_completions_replay/stream_steps.rs` compares
   the replayed body with `sample_stream_transcript()`, which is already in
@@ -558,8 +570,34 @@ file-level plan in `Plan of work`.
 
 ## Outcomes & retrospective
 
-Not started. Complete at each milestone and at the end, including the
-reconciliation of discoveries with the design document, ADRs, and roadmap.
+Complete for `EP-M0` to `EP-M3` and `EP-M5`; `EP-M4` is deferred under the
+plan's documented fallback.
+
+- `EP-M0`: the Verus bridge accepts the production kernel shape; the loop
+  macro is required, and the three dev dependencies add 7 lockfile packages.
+- `EP-M1`: raw-transcript replay, the frame kernel, the consistency check and
+  the adapter are in place. The exhaustive test agrees three ways over 88,573
+  inputs, the properties hold, and both negative controls reject the mutants
+  they target.
+- `EP-M2`: `stream_mode` is selectable from all four layers with the intended
+  precedence, and the binary accepts and rejects it as designed.
+- `EP-M3`: `eventsource-stream` and the OpenAI Python SDK are transparent
+  through raw replay, the wire-level test sees one HTTP chunk per dispatch
+  point, and the client's view is independent of chunking.
+- `EP-M4`: deferred. See `Surprises & discoveries` and ADR 0005 (Proposed).
+- `EP-M5`: ADR 0004 (mode and framing) and ADR 0005 (Verus) are written; the
+  design, users', developers' and testing guides and this plan are current.
+
+Reconciliation: the design document's deferral sentence and its fidelity-risk
+mitigation now describe the delivered modes; the users' guide documents the
+mode, the 501 rule and the client quirks; roadmap `2.1.3` and its three
+criteria are ticked, and `2.2.1`'s redaction criterion is left unchecked.
+
+What went well: the frame kernel's exhaustive enumeration found two wrong test
+expectations early (a doc example and a negative control's target predicate)
+that a single example would have missed. What cost most: the Verus proof did
+not converge, and each round trip is expensive; the plan's separability of
+`EP-M4` (D7) is what kept delivery unblocked.
 
 ## Context and orientation
 

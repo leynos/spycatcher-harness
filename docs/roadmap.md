@@ -175,13 +175,13 @@ See [documentation contents](contents.md) for the full documentation map.
     [Streaming capture and replay](spycatcher-harness-design.md#streaming-capture-and-replay),
     [Known risks and limitations](spycatcher-harness-design.md#known-risks-and-limitations).
 
-- [ ] 2.1.3. Implement byte-faithful SSE replay mode.
+- [x] 2.1.3. Implement byte-faithful SSE replay mode.
   - Depends on: 2.1.1.
   - Success criteria:
-    - [ ] Replay supports parsed-event mode and raw-transcript mode selected by
+    - [x] Replay supports parsed-event mode and raw-transcript mode selected by
           configuration.
-    - [ ] Raw-transcript mode preserves event boundaries needed by SSE clients.
-    - [ ] Integration tests validate compatibility with representative streaming
+    - [x] Raw-transcript mode preserves event boundaries needed by SSE clients.
+    - [x] Integration tests validate compatibility with representative streaming
           clients.
   - Design references:
     [Streaming capture and replay](spycatcher-harness-design.md#streaming-capture-and-replay),
