@@ -31,9 +31,11 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@b0fdc328c65964c12e997446c1c75b18577b9f1a
         with:
-          # A Rust-only repository has no Python dependency manifest for the
-          # cache key, so caching would only warn about unmatched inputs.
-          enable-cache: false
+          # The SSE client compatibility check is the repository's only uv
+          # consumer with a dependency manifest, so its script headers key the
+          # cache. Other uv usages run `--from` and are cheap to re-resolve.
+          enable-cache: true
+          cache-dependency-glob: 'tests/sse_clients/*.py'
       - name: Install Nixie and Merman
         uses: leynos/shared-actions/.github/actions/install-nixie@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
@@ -58,6 +60,12 @@ jobs:
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7
         with:
           globs: '**/*.md'
+      - name: SSE client compatibility
+        # The OpenAI Python SDK check needs uv downloads on first run and is
+        # deliberately outside `make test`, so a slow or unavailable PyPI
+        # cannot redden the main suite.
+        run: make test-sse-clients
+        timeout-minutes: 15
       - name: Validate Mermaid diagrams
         run: make nixie
       - name: Install Whitaker

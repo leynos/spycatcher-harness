@@ -9,9 +9,11 @@ use log::info;
 use crate::{
     HarnessResult,
     cassette::{CassetteReader, ReplayMatchEngine, filesystem::FilesystemCassetteStore},
-    config::HarnessConfig,
+    config::{HarnessConfig, StreamReplayMode},
     protocol::CHAT_COMPLETIONS_PROTOCOL_ID,
     replay::{ReplayContext, ReplayService},
+    replay_consistency::check_raw_transcripts,
+    replay_consistency_log::log_consistency_report,
 };
 
 /// Shared replay-mode application state for the inbound server.
@@ -33,22 +35,45 @@ impl ReplayAppState {
     ) -> HarnessResult<Self> {
         let cassette = store.load()?;
         let interaction_count = cassette.interactions.len();
+        let stream_mode = cfg.replay.stream_mode;
+        log_transcript_consistency(&cassette, cfg, stream_mode);
         let engine = ReplayMatchEngine::new(cassette, cfg.match_mode)?;
         info!(
             target: "spycatcher.harness.replay",
             concat!(
                 "cassette loaded mode=replay protocol={protocol} outcome=loaded ",
-                "cassette={cassette_name} interaction_count={interaction_count}",
+                "cassette={cassette_name} interaction_count={interaction_count} ",
+                "stream_mode={stream_mode:?}",
             ),
             protocol = CHAT_COMPLETIONS_PROTOCOL_ID,
             cassette_name = cfg.cassette_name,
             interaction_count = interaction_count,
+            stream_mode = stream_mode,
         );
         Ok(Self {
-            service: ReplayService::with_context(
+            service: ReplayService::with_context_and_mode(
                 engine,
                 ReplayContext::new(cfg.cassette_name.clone()),
+                stream_mode,
             ),
         })
     }
+}
+
+/// Warns about stream interactions whose transcript disagrees with its events.
+///
+/// Only raw-transcript mode needs the check: parsed mode never reads the
+/// transcript, so a stale one cannot change what a suite observes. The check
+/// never fails start-up; it only tells an operator which representation raw
+/// mode will actually replay.
+fn log_transcript_consistency(
+    cassette: &crate::cassette::Cassette,
+    cfg: &HarnessConfig,
+    stream_mode: StreamReplayMode,
+) {
+    if stream_mode != StreamReplayMode::RawTranscript {
+        return;
+    }
+    let report = check_raw_transcripts(cassette);
+    log_consistency_report(&report, &cfg.cassette_name);
 }

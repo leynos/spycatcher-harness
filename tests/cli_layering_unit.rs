@@ -15,6 +15,7 @@
 //! - [`extends_chain`] — valid configuration inheritance and the 64-file depth limit.
 //! - [`upstream_env`] — sibling nested environment keys, deep map merging, and accepted Serde
 //!   spellings for `cmds.record.upstream`.
+//! - [`stream_mode`] — replay stream-mode precedence and invalid-value rejection.
 //!
 //! Related suites:
 //! - `tests/harness_cli_layering_bdd.rs` — BDD scenarios for the same surface.
@@ -33,6 +34,8 @@ mod extends_chain;
 mod localization;
 #[path = "cli_layering/namespaces.rs"]
 mod namespaces;
+#[path = "cli_layering/stream_mode.rs"]
+mod stream_mode;
 #[path = "cli_layering/support.rs"]
 mod support;
 #[cfg(unix)]

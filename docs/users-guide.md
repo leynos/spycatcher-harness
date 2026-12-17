@@ -86,7 +86,10 @@ Configuration fields:
   }
   ```
 
-- `replay` — timing controls for replay mode.
+- `replay` — replay output and timing controls. `replay.stream_mode` selects
+  `StreamReplayMode::ParsedEvents` (the default) or
+  `StreamReplayMode::RawTranscript`; see
+  [Stream replay modes](#stream-replay-modes).
 - `localization` — locale settings.
 
 ### Localizing library messages
@@ -242,9 +245,82 @@ Replay behaviour for chat completions:
   replay returns the normal HTTP `409 Conflict` request-mismatch diagnostic.
 - If a `stream: true` request matches a manually authored non-stream response,
   replay returns HTTP `501 Not Implemented` with `stream_cassette_required`.
-- Replay currently serializes parsed stream events rather than the raw
-  `raw_transcript` bytes. Byte-faithful SSE replay remains deferred to roadmap
-  task `2.1.3`.
+- By default replay re-serializes the parsed stream events rather than the raw
+  `raw_transcript` bytes. Select `stream_mode = "raw_transcript"` to replay the
+  recorded bytes verbatim.
+
+### Stream replay modes
+
+A streamed interaction is recorded twice: as parsed events and as the exact
+upstream bytes in `raw_transcript`. `stream_mode` chooses which one replay
+emits.
+
+- `parsed_events` (the default) re-serializes the parsed events. Every line
+  ends in a line feed, every data line starts with a `data:` prefix and a
+  space, comment lines start with a `:` prefix and a space, and fields the
+  parser ignores (`event:`, `id:`, `retry:`) are not reproduced. Output is
+  stable and readable, and it is what every existing cassette replays.
+- `raw_transcript` replays the recorded bytes verbatim. Carriage returns,
+  missing spaces after `data:`, `event:` and `id:` fields, comments, and
+  byte-order marks all survive exactly. The bytes are written as a sequence of
+  HTTP body chunks, each ending at a Server-Sent Events dispatch boundary.
+
+Set the mode in any of four places. Precedence is command line, then
+environment, then configuration file, then the default:
+
+```toml
+[cmds.replay]
+stream_mode = "raw_transcript"
+```
+
+```sh
+SPYCATCHER_HARNESS_CMDS_REPLAY_STREAM_MODE=raw_transcript   spycatcher-harness replay --cassette-name my_cassette
+```
+
+```sh
+spycatcher-harness replay --stream-mode raw_transcript
+```
+
+```rust
+use spycatcher_harness::{HarnessConfig, config::StreamReplayMode};
+
+let cfg = HarnessConfig {
+    replay: spycatcher_harness::config::ReplayConfig {
+        stream_mode: StreamReplayMode::RawTranscript,
+        ..Default::default()
+    },
+    ..HarnessConfig::default()
+};
+```
+
+Use `--stream-mode parsed_events` to return to the default for one invocation.
+An unknown value such as `verbatim` fails startup, and the error names
+`stream_mode`.
+
+Raw mode reproduces upstream quirks faithfully, including ones that break some
+clients. A final event terminated only by a lone carriage return cannot be
+recognized as complete by a streaming parser until the next byte arrives, and
+at end of stream some parsers drop it; `eventsource-stream` 0.2.3 does. A
+transcript whose final event is incomplete is still replayed in full, so the
+last chunk simply ends at the end of the bytes. Prefer `parsed_events` unless
+you specifically need the exact wire bytes.
+
+In raw mode, `raw_transcript` is authoritative: editing `events` has no effect
+on what is replayed. The harness parses each stream interaction's transcript
+once at start-up and logs a warning for any whose recorded events no longer
+match the bytes, naming the interaction index and one of `empty_transcript`,
+`invalid_utf8`, `incomplete_transcript`, or `events_differ`. At most ten
+warnings are emitted, followed by one summary. Start-up never fails because of
+one. If you redact or scrub a cassette, update `raw_transcript` as well as
+`events`, or replay it in `parsed_events` mode.
+
+Raw-mode responses always use chunked transfer encoding; they never carry
+`content-length`. If a matched interaction has recorded events but an empty
+`raw_transcript` — possible only in a hand-authored cassette — replay answers
+HTTP `501 Not Implemented` with error kind `unsupported_stream` and leaves the
+interaction unconsumed, so an identical second request receives the same
+answer. Re-record the interaction, or replay it with
+`stream_mode = parsed_events`.
 
 ### Replay matching modes
 
@@ -429,6 +505,9 @@ The current subcommands support the same top-level override flags:
 - `--locale <LANGID>`
 - `--fallback-locale <LANGID>`
 
+`replay` additionally supports `--stream-mode <parsed_events|raw_transcript>`;
+see [Stream replay modes](#stream-replay-modes).
+
 `record` additionally supports nested upstream config through file and env
 layering under `cmds.record.upstream`.
 
@@ -492,6 +571,7 @@ api_key_env = "OPENROUTER_API_KEY"
 
 [cmds.replay]
 cassette_name = "replay_smoke"
+stream_mode = "raw_transcript"
 
 [cmds.replay.localization]
 locale = "en-GB"
@@ -514,6 +594,7 @@ Examples:
 
 ```sh
 SPYCATCHER_HARNESS_CMDS_REPLAY_CASSETTE_NAME=env_replay
+SPYCATCHER_HARNESS_CMDS_REPLAY_STREAM_MODE=raw_transcript
 SPYCATCHER_HARNESS_CMDS_RECORD_UPSTREAM__BASE_URL=https://example.invalid/api
 SPYCATCHER_HARNESS_CMDS_REPLAY_LOCALIZATION__LOCALE=en-GB
 SPYCATCHER_HARNESS_CMDS_REPLAY_LOCALIZATION__FALLBACK_LOCALE=en-US

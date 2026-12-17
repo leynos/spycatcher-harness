@@ -63,6 +63,10 @@ documentation set.
   records the repository's Rust build configuration decision.
 - [ADR 0003: Resolve locales to shipped catalogues](adrs/adr-0003-resolve-locales-to-shipped-catalogues-with-per-language-rules.md)
   records the deterministic locale resolution rules.
+- [ADR 0004: Stream replay mode and event-aligned raw frames](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md)
+  records how byte-faithful replay is selected and framed.
+- [ADR 0005: Verus for the SSE frame kernel](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md)
+  records why the frame-boundary kernel carries a deductive proof.
 - [Debugging plan for fake-program text-busy failures](debugging/debugging-plan-2026-10-14-fake-program-text-busy.md)
   captures investigation notes for a recurring test failure.
 

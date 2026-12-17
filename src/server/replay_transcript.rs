@@ -1,0 +1,144 @@
+//! Axum body adapter for verbatim raw-transcript stream replay.
+//!
+//! The domain decides that a stream response is replayed verbatim and hands
+//! over the recorded bytes. This module turns those bytes into an HTTP body:
+//! it converts them to `Bytes` once, asks [`event_frame_ends`] where the SSE
+//! dispatch boundaries are, and yields one body frame per boundary.
+//!
+//! Frame ends are computed before the body is constructed, and therefore never
+//! while the replay engine's mutex is held: the domain cloned the bytes and
+//! released the lock first. Slicing `Bytes` afterwards copies nothing.
+//!
+//! Raw mode always streams. The eager 64 KiB path is deliberately not used:
+//! frame alignment is the point of the mode, and buffering a small transcript
+//! into one `Content-Length` body would discard the boundaries the caller asked
+//! for.
+
+use axum::body::{Body, Bytes};
+use futures_util::stream;
+use tracing::{debug, debug_span};
+
+use crate::{
+    replay::RawTranscriptBody,
+    replay_observability::{
+        MODE_REPLAY,
+        ReplayMetricLabels,
+        StreamDeliveryMode,
+        record_stream_delivery,
+    },
+    sse_frames::event_frame_ends,
+};
+
+/// Builds an event-aligned streaming [`Body`] from recorded transcript bytes.
+///
+/// The body's frames are the transcript's SSE frames: each ends at a dispatch
+/// boundary, and the last ends at the end of the transcript. Their
+/// concatenation is exactly the recorded bytes.
+///
+/// # Examples
+///
+/// ```text
+/// build_transcript_body(transcript of "a\n\nb\n\n", &labels)
+///     -> body whose frames are "a\n\n" and "b\n\n"
+/// ```
+pub(crate) fn build_transcript_body(body: RawTranscriptBody, labels: &ReplayMetricLabels) -> Body {
+    let RawTranscriptBody { bytes, event_count } = body;
+    let transcript = Bytes::from(bytes);
+    let ends = event_frame_ends(&transcript);
+    log_render(&transcript, &ends, event_count, labels);
+    let _guard = debug_span!("replay_transcript_render", mode = MODE_REPLAY).entered();
+    streamed_body(&transcript, &ends)
+}
+
+/// Records the render span, the metric, and the debug line for one body.
+fn log_render(transcript: &Bytes, ends: &[usize], event_count: usize, labels: &ReplayMetricLabels) {
+    record_stream_delivery(labels, StreamDeliveryMode::RawFramed, event_count);
+    debug!(
+        target: "spycatcher.harness.replay_stream",
+        delivery = StreamDeliveryMode::RawFramed.as_str(),
+        event_count = event_count,
+        byte_len = transcript.len(),
+        frame_count = ends.len(),
+        is_event_aligned = is_final_frame_a_dispatch(ends, transcript.len()),
+        route = labels.route,
+        protocol = labels.protocol,
+        mode = MODE_REPLAY,
+        "building raw transcript replay body"
+    );
+}
+
+/// Yields the transcript's frames as an HTTP body, one frame per chunk.
+fn streamed_body(transcript: &Bytes, ends: &[usize]) -> Body {
+    let frames = frames_from_ends(transcript, ends);
+    Body::from_stream(stream::iter(
+        frames.into_iter().map(Ok::<_, std::io::Error>),
+    ))
+}
+
+/// Reports whether the transcript's final frame ends on a dispatch boundary.
+///
+/// A transcript whose last event is incomplete ends its final frame at the end
+/// of input rather than at a blank line. Recording this in the span lets an
+/// operator recognise a faithfully replayed truncated recording without
+/// logging any transcript content.
+const fn is_final_frame_a_dispatch(ends: &[usize], length: usize) -> bool {
+    match ends.split_last() {
+        Some((last, _)) if *last == length && length > 0 => ends.len() > 1,
+        Some(_) | None => false,
+    }
+}
+
+/// Slices `bytes` into the frames described by `ends`.
+///
+/// `ends` comes from [`event_frame_ends`], whose postconditions guarantee
+/// strictly increasing offsets within `bytes`, so every slice is non-empty.
+fn frames_from_ends(bytes: &Bytes, ends: &[usize]) -> Vec<Bytes> {
+    let mut frames = Vec::with_capacity(ends.len());
+    let mut cursor = 0;
+    for end in ends {
+        if *end <= cursor || *end > bytes.len() {
+            // The kernel's postconditions forbid this. Skipping rather than
+            // panicking keeps a corrupted cassette from taking the server task
+            // down; the body still concatenates to the recorded bytes.
+            continue;
+        }
+        frames.push(bytes.slice(cursor..*end));
+        cursor = *end;
+    }
+    frames
+}
+
+/// Returns the concatenated length of `frames`, used by tests and diagnostics.
+///
+/// # Examples
+///
+/// ```text
+/// frames_len(&[Bytes::from_static(b"ab"), Bytes::from_static(b"c")]) == 3
+/// ```
+#[cfg(test)]
+pub(crate) fn frames_len(frames: &[Bytes]) -> usize { frames.iter().map(Bytes::len).sum() }
+
+/// Collects a body's frames, for tests that need the boundaries.
+///
+/// # Examples
+///
+/// ```text
+/// collect_frames(body_of("a", "b")).await == [b"a", b"b"]
+/// ```
+#[cfg(test)]
+pub(crate) async fn collect_frames(body: Body) -> Vec<Bytes> {
+    use futures_util::StreamExt;
+
+    let mut stream = body.into_data_stream();
+    let mut frames = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        if let Ok(bytes) = chunk {
+            frames.push(bytes);
+        }
+    }
+    frames
+}
+
+#[cfg(test)]
+#[path = "replay_transcript_tests.rs"]
+mod tests;

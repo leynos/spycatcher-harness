@@ -32,6 +32,8 @@ pub(crate) enum StreamDeliveryMode {
     Eager,
     /// Stream content exceeds the eager limit and is delivered incrementally.
     Streamed,
+    /// Recorded transcript bytes are replayed verbatim in event-aligned frames.
+    RawFramed,
 }
 
 impl StreamDeliveryMode {
@@ -41,6 +43,7 @@ impl StreamDeliveryMode {
         match self {
             Self::Eager => "eager",
             Self::Streamed => "streamed",
+            Self::RawFramed => "raw_framed",
         }
     }
 }
@@ -158,16 +161,29 @@ mod tests {
     #[rstest::rstest]
     #[case(StreamDeliveryMode::Eager, "eager")]
     #[case(StreamDeliveryMode::Streamed, "streamed")]
+    #[case(StreamDeliveryMode::RawFramed, "raw_framed")]
     fn delivery_mode_labels_are_bounded(
         #[case] delivery: StreamDeliveryMode,
         #[case] expected: &str,
     ) {
-        assert_eq!(delivery.as_str(), expected);
+        assert_eq!(
+            delivery.as_str(),
+            expected,
+            "each delivery mode must keep its bounded metric label",
+        );
     }
 
     #[rstest::rstest]
     fn event_count_uses_bounded_u32_histogram_value() {
-        assert_eq!(bounded_event_count(42), 42);
-        assert_eq!(bounded_event_count(usize::MAX), u32::MAX);
+        assert_eq!(
+            bounded_event_count(42),
+            42,
+            "an in-range event count passes through unchanged",
+        );
+        assert_eq!(
+            bounded_event_count(usize::MAX),
+            u32::MAX,
+            "an oversized event count saturates rather than wrapping",
+        );
     }
 }

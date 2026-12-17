@@ -1,5 +1,6 @@
 .PHONY: help all clean test build release lint interrogate msrv-check fmt check-fmt markdownlint nixie \
-	typecheck spelling test-workflow-contracts test-make-all
+	typecheck spelling test-workflow-contracts test-make-all verus-install verus verus-selftest \
+	verus-mutation test-sse-clients
 
 
 TARGET ?= spycatcher-harness
@@ -81,6 +82,40 @@ TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
+
+# Proof tooling. The Verus release and the `rust-prover-tools` runner are both
+# pinned in `tools/`; CI installs the prover through the shared action, and a
+# developer runs `make verus-install` once. The proof targets install nothing.
+PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python 3.13 \
+	--from git+https://github.com/leynos/rust-prover-tools@$(shell cat tools/rust-prover-tools/REF) prover-tools
+VERUS_RUN ?= env -u RUSTUP_TOOLCHAIN $(PROVER_TOOLS) verus run --repo-root . --no-install-missing
+VERUS_PROOF_FILE ?= verus/lib.rs
+VERUS_SMOKE_FILE ?= verus/smoke.rs
+
+verus-install: ## Install the pinned Verus verifier for local proof runs
+	$(PROVER_TOOLS) verus install --repo-root .
+
+verus: ## Verify the production-used frame kernel
+	$(VERUS_RUN) --proof-file $(VERUS_PROOF_FILE)
+
+verus-selftest: ## Confirm Verus rejects a deliberately false proof
+	@output="$$(mktemp)"; \
+	if $(VERUS_RUN) --proof-file $(VERUS_SMOKE_FILE) >"$$output" 2>&1; then \
+		cat "$$output"; rm -f "$$output"; \
+		echo "Verus smoke proof unexpectedly succeeded" >&2; exit 1; \
+	fi; \
+	if ! grep -Fq "Verus proofs failed" "$$output"; then \
+		cat "$$output"; rm -f "$$output"; \
+		echo "Verus smoke proof did not reach the verifier" >&2; exit 1; \
+	fi; \
+	cat "$$output"; rm -f "$$output"
+
+verus-mutation: ## Confirm each kernel mutant is rejected with its predicate named
+	VERUS_RUN='$(VERUS_RUN)' $(UV_ENV) $(UV) run --python 3.13 --no-project \
+		scripts/verus_frame_mutation.py .
+
+test-sse-clients: ## Run the OpenAI Python SDK compatibility check
+	$(GATE_RUSTFLAGS) $(CARGO) nextest run --run-ignored only --test sse_python_client
 
 test-workflow-contracts: ## Check the CV-005 CodeScene workflow contracts
 	$(CV005_CONTRACTS) check --repository .

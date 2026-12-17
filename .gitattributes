@@ -1,0 +1,3 @@
+# SSE transcript fixtures are byte-exact replay inputs. Git must not
+# normalise their carriage returns or any other byte.
+tests/fixtures/sse_transcripts/*.sse -text

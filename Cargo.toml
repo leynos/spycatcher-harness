@@ -47,6 +47,9 @@ rstest-bdd-macros = "0.6.0"
 tempfile = "3.10"
 tracing-test = "0.2"
 uuid = { version = "1.11.0", features = ["v4"] }
+googletest = "0.14"
+pretty_assertions = "1.4"
+eventsource-stream = "0.2.3"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -117,6 +120,9 @@ unknown_lints                       = "deny"
 renamed_and_removed_lints           = "deny"
 unsafe_code                         = "forbid"
 missing_docs                        = "deny"
+# The Verus bridge compiles the kernel's ghost code only under this cfg, which
+# `prover-tools verus run` sets for the proof build.
+unexpected_cfgs                     = { level = "deny", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [lints.rustdoc]
 missing_crate_level_docs            = "deny"

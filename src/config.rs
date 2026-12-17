@@ -46,7 +46,7 @@ pub struct HarnessConfig {
     pub upstream: Option<UpstreamConfig>,
     /// Header redaction rules applied before persistence.
     pub redaction: RedactionConfig,
-    /// Replay timing controls.
+    /// Replay output and timing controls.
     pub replay: ReplayConfig,
 }
 
@@ -197,11 +197,35 @@ impl Default for RedactionConfig {
     }
 }
 
-/// Replay timing controls for simulating streaming latency.
+/// Selects how replay emits a recorded streamed response.
 ///
-/// The default has `simulate_timing` disabled.  When enabled, `tps`
-/// controls inter-chunk spacing; a zero value is never used for
-/// division because the timing path is gated on `simulate_timing`.
+/// The default, [`StreamReplayMode::ParsedEvents`], re-serializes the recorded
+/// parsed events in one canonical form. [`StreamReplayMode::RawTranscript`]
+/// replays the recorded upstream bytes verbatim, in chunks that end at SSE
+/// dispatch boundaries.
+///
+/// # Examples
+///
+/// ```
+/// use spycatcher_harness::config::StreamReplayMode;
+///
+/// assert_eq!(StreamReplayMode::default(), StreamReplayMode::ParsedEvents);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StreamReplayMode {
+    /// Re-serialize the recorded parsed events as canonical SSE frames.
+    #[default]
+    ParsedEvents,
+    /// Replay the recorded upstream bytes verbatim in event-aligned frames.
+    RawTranscript,
+}
+
+/// Replay output and timing controls.
+///
+/// `stream_mode` chooses how a streamed response body is produced. The timing
+/// fields are recorded for a later task: the default has `simulate_timing`
+/// disabled, and replay does not read the timing fields yet.
 #[derive(Debug, Clone)]
 pub struct ReplayConfig {
     /// Whether to simulate timing delays during replay.
@@ -210,6 +234,8 @@ pub struct ReplayConfig {
     pub ttft_ms: u64,
     /// Tokens per second for inter-chunk spacing.
     pub tps: u64,
+    /// How a recorded streamed response is emitted.
+    pub stream_mode: StreamReplayMode,
 }
 
 impl Default for ReplayConfig {
@@ -218,6 +244,7 @@ impl Default for ReplayConfig {
             simulate_timing: false,
             ttft_ms: 200,
             tps: 50,
+            stream_mode: StreamReplayMode::default(),
         }
     }
 }

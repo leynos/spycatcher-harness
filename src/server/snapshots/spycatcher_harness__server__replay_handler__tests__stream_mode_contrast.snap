@@ -1,0 +1,14 @@
+---
+source: src/server/replay_handler_tests.rs
+expression: contrast
+---
+{
+  "parsed_events": [
+    "data: {\\\"choices\\\":[]}\\n\\n: OPENROUTER PROCESSING\\n\\ndata: [DONE]\\n\\n"
+  ],
+  "raw_transcript": [
+    "event: chunk\\r\\ndata:{\\\"choices\\\":[]}\\r\\n\\r\\n",
+    ": OPENROUTER PROCESSING\\r\\n\\r\\n",
+    "data: [DONE]\\r\\n\\r\\n"
+  ]
+}

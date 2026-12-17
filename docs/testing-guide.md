@@ -19,6 +19,15 @@ the Spycatcher harness.
 - `uuid` creates unique cassette names for parallel integration tests.
 - `tempfile` provides self-cleaning cassette directories for tests that still
   exercise filesystem-backed record services.
+- `googletest` supplies matchers (`elements_are!`, `contains_substring`,
+  `matches_pattern!`) where they say more than an equality assertion; matching
+  on `ReplayBody` variants with `matches_pattern!` keeps a wrong variant's
+  payload out of the failure message.
+- `pretty_assertions` diffs escaped transcript strings, so a line-ending
+  regression shows `\r\n` against `\n` instead of two opaque byte slices.
+- `eventsource-stream` 0.2.3 is the SSE decoder behind `async-openai` and
+  `reqwest-eventsource`, so it stands in for the Rust client stack in the
+  representative-client compatibility suite. It is a dev-dependency only.
 
 Do not replace temporary cassette fixtures with fixed paths. A future in-memory
 cassette store can remove the temporary filesystem dependency once
@@ -43,6 +52,51 @@ tests/
 
 Each BDD suite has a `.feature` file in `tests/features/`, a `*_bdd.rs`
 entrypoint, and optional suite-local step, world, fixture, and helper modules.
+
+### Frame kernel evidence
+
+`src/sse_frames.rs` carries the strongest evidence in the repository, in layers:
+
+- `src/sse_frames_tests.rs` — named `rstest` cases pin each line-ending class
+  and malformed shape, and an exhaustive loop enumerates every string of length
+  0 to 10 over `{CR, LF, 'a'}` (88,573 inputs) and requires the kernel, the
+  definitional oracle, and the sequential oracle to agree exactly. A dispatch
+  decision depends only on the bytes around the cursor, so this covers every
+  local pattern.
+- `src/sse_frames_oracles.rs` — `local_oracle` transcribes the model's
+  definitions; `sequential_oracle` transcribes the WHATWG line-by-line
+  procedure without consulting `eol_start`. Sharing no code with each other or
+  the kernel means a specification error must fool all three. `frame_violation`
+  names the first broken postcondition, and the mutant kernels in the tests
+  must make it return the expected name, so the oracle comparison is known to
+  reject a wrong implementation.
+- `src/sse_frames_properties.rs` — properties over arbitrary bytes (frames
+  concatenate to the input, postconditions hold, oracles agree, byte-class
+  invariance, frame count bounded by terminator count) and a refinement
+  property over structured transcripts: every frame parses on its own and the
+  per-frame events concatenate to the whole transcript's events.
+- `verus/lib.rs` — the deductive proof for all lengths, plus
+  `verus/sse_frames_witnesses.rs`, which asserts exact results at execution
+  level so the proof is not vacuous. `make verus` runs it;
+  `make verus-selftest` requires a false proof to fail; `make verus-mutation`
+  requires three mutants to fail with their predicate named.
+
+### Representative streaming clients
+
+`tests/fixtures/sse_transcripts/*.sse` are byte-exact transcripts, marked
+`-text` in `.gitattributes` so Git never normalizes a carriage return. The
+`README.md` beside them says what each pins. `tests/sse_client_compat.rs` runs
+each fixture through a record-then-replay round trip and checks three things
+per fixture: transparency (the client's view of raw replay equals its view of
+the recorded upstream), content (the expected payloads arrive), and contrast (a
+documented difference between the modes is observed).
+`tests/raw_transcript_wire_framing.rs` speaks HTTP/1.1 over a `TcpStream`,
+decodes the chunked body itself, and compares chunk payloads with frames
+written out by hand.
+
+The OpenAI Python SDK check is `tests/sse_python_client.rs`, ignored by
+`make test` because it needs `uv` and network access on first run. Run it with
+`make test-sse-clients`; CI does so separately from the main suite.
 
 ## Running tests
 

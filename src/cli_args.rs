@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -45,6 +46,35 @@ impl Default for RecordUpstreamArgs {
             base_url: default_record_base_url(),
             api_key_env: default_record_api_key_env(),
             extra_headers: BTreeMap::new(),
+        }
+    }
+}
+
+/// Replay stream mode spelled in configuration files, the environment, and the
+/// command line.
+///
+/// The spellings are `snake_case` in all three layers, matching the cassette's
+/// `raw_transcript` field and the repository's other enums. A value that does
+/// not parse is rejected by the layer that supplied it, so an invalid file
+/// entry, environment variable, or flag all fail visibly.
+///
+/// No clap `default_value` is attached: a default would make the command-line
+/// layer always win, which would hide the file and environment settings.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ValueEnum, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
+pub(super) enum StreamModeArg {
+    /// Re-serialize the recorded parsed events as canonical SSE frames.
+    ParsedEvents,
+    /// Replay the recorded upstream bytes verbatim in event-aligned frames.
+    RawTranscript,
+}
+
+impl From<StreamModeArg> for config::StreamReplayMode {
+    fn from(value: StreamModeArg) -> Self {
+        match value {
+            StreamModeArg::ParsedEvents => Self::ParsedEvents,
+            StreamModeArg::RawTranscript => Self::RawTranscript,
         }
     }
 }

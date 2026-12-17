@@ -21,7 +21,11 @@ use axum::{
 use serde_json::json;
 use tracing::{debug, info, info_span, warn};
 
-use super::{replay::ReplayAppState, replay_stream::build_stream_body};
+use super::{
+    replay::ReplayAppState,
+    replay_stream::build_stream_body,
+    replay_transcript::build_transcript_body,
+};
 use crate::{
     cassette::{InteractionPosition, MismatchDiagnostic},
     http_exchange::{ObservedRequest, parse_json_bytes, selected_request_headers},
@@ -33,6 +37,16 @@ use crate::{
     replay::{ReplayBody, ReplayError, ReplayResponse},
     replay_observability::MODE_REPLAY,
 };
+
+/// Actionable explanation for a raw-mode stream recording without bytes.
+///
+/// The previous message claimed streaming replay was unimplemented, which would
+/// now mislead a CI user into thinking the feature had regressed.
+const UNSUPPORTED_STREAM_MESSAGE: &str = concat!(
+    "raw transcript stream replay requires a recorded raw_transcript; the ",
+    "matched interaction has events but an empty raw_transcript; re-record it ",
+    "or use stream_mode = parsed_events",
+);
 
 /// Axum route handler for replay-mode chat completions playback.
 pub(crate) async fn replay_chat_completions_handler(
@@ -112,6 +126,7 @@ fn build_replay_response(
     let (is_stream, axum_body) = match replay_body {
         ReplayBody::OneShot(bytes) => (false, axum::body::Body::from(bytes)),
         ReplayBody::Events(events) => (true, build_stream_body(events, labels)),
+        ReplayBody::Transcript(transcript) => (true, build_transcript_body(transcript, labels)),
     };
     let mut built = Response::new(axum_body);
     *built.status_mut() = replay_status_code(status);
@@ -173,11 +188,7 @@ fn build_replay_error_response(error: &ReplayError) -> Response<axum::body::Body
         ),
         ReplayError::UnsupportedStream => (
             StatusCode::NOT_IMPLEMENTED,
-            json_error_body(
-                "unsupported_stream",
-                "streaming chat completions replay is not implemented yet",
-            )
-            .into_bytes(),
+            json_error_body("unsupported_stream", UNSUPPORTED_STREAM_MESSAGE).into_bytes(),
         ),
         ReplayError::StreamCassetteRequiredForStreamRequest => (
             StatusCode::NOT_IMPLEMENTED,

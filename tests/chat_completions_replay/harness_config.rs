@@ -14,7 +14,7 @@ use url::Url;
 /// Builds a record-mode configuration using the supplied cassette and upstream.
 /// For example, `make_record_config(&"cassettes/demo.json".into(), upstream)`
 /// uses `cassettes` as the directory and `demo.json` as the cassette name.
-pub(super) fn make_record_config(
+pub(crate) fn make_record_config(
     cassette_path: &camino::Utf8PathBuf,
     upstream: UpstreamConfig,
 ) -> Result<HarnessConfig, Box<dyn Error>> {
@@ -33,7 +33,7 @@ pub(super) fn make_record_config(
 /// Builds a replay-mode configuration with an intentionally unused upstream.
 /// For example, `make_replay_config(&"cassettes/demo.json".into())` selects that
 /// cassette in replay mode without requiring a real upstream credential.
-pub(super) fn make_replay_config(
+pub(crate) fn make_replay_config(
     cassette_path: &camino::Utf8PathBuf,
 ) -> Result<HarnessConfig, Box<dyn Error>> {
     let (cassette_dir, cassette_name) = split_cassette_path(cassette_path)?;

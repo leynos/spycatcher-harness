@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: DRAFT (expert design review applied; awaiting user approval)
+Status: APPROVED (user approved on 2026-12-16; implementation in progress)
 
 Branch: `2-1-3-byte-faithful-sse-replay-mode`
 
@@ -339,13 +339,27 @@ file-level plan in `Plan of work`.
   clients and alternatives) applied; see `Decision log` D10 to D18.
 - [x] (2026-12-16 18:45Z) The user confirmed Verus in `EP-M4` and approved
   the redaction criterion added to roadmap item `2.2.1`.
-- [ ] Plan approved by the user.
-- [ ] `EP-M0` feasibility probe.
-- [ ] `EP-M1` raw-transcript replay in the library, with the frame kernel.
-- [ ] `EP-M2` configuration layering and binary wiring.
-- [ ] `EP-M3` representative streaming client compatibility.
+- [x] (2026-12-16 19:00Z) Plan approved by the user; implementation started.
+- [x] (2026-12-16 20:30Z) `EP-M0` feasibility probe. Arrows: the Verus bridge
+  accepts the production kernel shape; `verified_loop_function!`-style
+  before/while/after expansion is required (a plain `while ... invariant` inside
+  `verified_kernel_function!` is rejected by the Rust parser); the three dev
+  dependencies add 7 Cargo.lock packages.
+- [x] (2026-12-17 00:30Z) `EP-M1` raw-transcript replay in the library, with
+  the frame kernel. Evidence: `cargo nextest run sse_frames` and
+  `replay_consistency` pass (30 and 16 tests); exhaustive three-way agreement
+  covers 88,573 inputs; both negative controls reject the mutants they target.
+- [x] (2026-12-17 00:35Z) `EP-M2` configuration layering and binary wiring.
+  Evidence: `cli_layering_unit` (35) and `harness_cli_layering_bdd` (12) pass,
+  plus `binary_stream_mode_e2e` (5).
+- [x] (2026-12-17 00:45Z) `EP-M3` representative streaming client
+  compatibility. Evidence: `sse_client_compat` (9) and
+  `raw_transcript_wire_framing` (3) pass; `make test-sse-clients` is present
+  and CI-wired but was not run here (needs `uv` downloads and network).
 - [ ] `EP-M4` Verus proof of the frame kernel.
-- [ ] `EP-M5` documentation, ADRs, and roadmap closure.
+- [ ] `EP-M5` documentation, ADRs, and roadmap closure. ADRs, design, users',
+  developers' and testing guides, and contents are written; the roadmap tick
+  waits on this milestone's acceptance evidence.
 
 ## Surprises & discoveries
 
@@ -381,6 +395,29 @@ file-level plan in `Plan of work`.
   chunk, so client-observed read boundaries can split frames as well as merge
   them. Impact: frame alignment is asserted on the server side and on the raw
   HTTP chunk framing, never on client read boundaries (D11).
+- Observation: the Verus bridge in `EP-M0` confirmed the estate's
+  `verified_loop_function!` before/while/after shape, not
+  `verified_kernel_function!` with an inline `while ... invariant`: Verus must
+  place the invariant and `decreases` tokens itself, and the Rust parser
+  rejects them inside a plain body. Evidence: the probe sandbox compiled the
+  real kernel body under both Cargo and Verus once the loop shape was adopted.
+  Impact: `src/sse_frames_macros.rs` implements the loop-shaped macro.
+- Observation: `verus_keep_ghost` is not visible to plain items in a
+  `#[path]`-included module; ghost code must live inside the macro's `verus!`
+  expansion. Impact: `src/sse_frames.rs` imports `vstd::prelude` under
+  `cfg(verus_keep_ghost)` and puts nothing ghost outside the macro.
+- Observation: the frame-kernel proof is a substantial deductive exercise, not a
+  mechanical transcription. A chain of bridging lemmas is needed: `eol_end` iff
+  a terminator position's own end; the interior of a CRLF dispatches nothing; a
+  terminator ending a non-empty line is not a dispatch end; a non-terminator
+  advance creates no dispatch end; and a push-preservation lemma relating the
+  vector's sequence view to the `ends_exact` prefix predicate. Status at hand
+  off: every lemma independently verifies, and the kernel's loop reaches the
+  final push with `ends_exact` maintained up to `cursor`; the remaining gap is
+  the post-loop obligation that the final `n` push and the whole-transcript
+  postconditions follow from the loop invariant. Impact: `EP-M4` remains open;
+  delivery of the roadmap criteria does not depend on it (D7), and the
+  exhaustive, property, and negative-control evidence of `EP-M1` stands.
 
 ## Decision log
 
@@ -1347,12 +1384,12 @@ If the kernel must change shape for the proof, change it here and rerun the
 
 Requirements: `GAP-DOCS-DEFERRAL`; documentation of all requirements.
 
-- `docs/adrs/adr-0003-select-stream-replay-mode-and-event-aligned-raw-frames.md`:
+- `docs/adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md`:
   decisions D1 to D6, D8, D11, and D16; options considered (the alternatives
   table from the review); risks (lone-CR behaviour, client quirks, cassette
   size with the `EP-M0` measurement and the `format_version` 2 trigger); and
   the proof obligations that shaped the kernel API.
-- `docs/adrs/adr-0004-adopt-verus-for-the-sse-frame-kernel.md`: decision D7,
+- `docs/adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md`: decision D7,
   the `#[path]` and macro bridge, pins, gates, what is and is not proved, the
   deviation from the on-ramp's "prover last" advice, the rule that a failing
   proof blocks merge, and a note that it is unrelated to concordat ADR-0004.

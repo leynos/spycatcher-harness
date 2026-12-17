@@ -1,5 +1,5 @@
 ---
-source: src/server/replay_handler.rs
+source: src/server/replay_handler_tests.rs
 expression: value
 ---
 {
@@ -8,7 +8,7 @@ expression: value
   "body": {
     "error": {
       "kind": "unsupported_stream",
-      "message": "streaming chat completions replay is not implemented yet"
+      "message": "raw transcript stream replay requires a recorded raw_transcript; the matched interaction has events but an empty raw_transcript; re-record it or use stream_mode = parsed_events"
     }
   }
 }

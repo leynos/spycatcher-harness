@@ -29,12 +29,14 @@ mod cli_layering_helpers;
 
 #[path = "cli_layering/source_loader.rs"]
 mod source_loader;
+#[path = "harness_cli_layering_bdd/stream_mode_steps.rs"]
+mod stream_mode_steps;
 
 use cli_layering_helpers::*;
 use source_loader::load_with_sources;
 
 #[derive(Default, ScenarioState)]
-struct CliLayeringWorld {
+pub(crate) struct CliLayeringWorld {
     argv: Slot<Vec<String>>,
     config_file: Slot<String>,
     env_vars: Slot<Vec<(String, String)>>,
@@ -196,7 +198,15 @@ fn env_sets_invalid_replay_listen(cli_layering_world: &CliLayeringWorld, listen:
 
 #[when("the layered command configuration is loaded")]
 fn load_layered_config(cli_layering_world: &CliLayeringWorld) {
-    let argv = cli_layering_world.argv.take().unwrap_or_default();
+    let recorded_argv = cli_layering_world.argv.take().unwrap_or_default();
+    // A scenario that only configures files or the environment still needs a
+    // subcommand to load; default to `replay`, which is the subcommand every
+    // stream-mode scenario targets.
+    let argv = if recorded_argv.is_empty() {
+        vec!["spycatcher-harness".to_owned(), "replay".to_owned()]
+    } else {
+        recorded_argv
+    };
     let config_file = cli_layering_world.config_file.take().unwrap_or_default();
     let env_vars = cli_layering_world.env_vars.take().unwrap_or_default();
     let argv_refs = argv.iter().map(String::as_str).collect::<Vec<_>>();
@@ -292,7 +302,9 @@ fn command_loading_fails(cli_layering_world: &CliLayeringWorld, error_marker: St
             panic!("expected command configuration loading to fail, but succeeded with: {config:?}")
         }
         Err(error) => assert!(
-            error.contains(&error_marker),
+            error
+                .to_ascii_lowercase()
+                .contains(&error_marker.to_ascii_lowercase()),
             "expected error to contain marker {error_marker:?}, but was: {error}",
         ),
     }
@@ -363,5 +375,37 @@ fn replay_fallback_locale_precedence_favours_cli_over_env_and_file(
     name = "Invalid locale configuration fails loading"
 )]
 fn invalid_locale_configuration_fails_loading(cli_layering_world: CliLayeringWorld) {
+    let _ = cli_layering_world;
+}
+
+#[scenario(
+    path = "tests/features/harness_cli_layering.feature",
+    name = "Command-line stream mode overrides the environment"
+)]
+fn command_line_stream_mode_overrides_the_environment(cli_layering_world: CliLayeringWorld) {
+    let _ = cli_layering_world;
+}
+
+#[scenario(
+    path = "tests/features/harness_cli_layering.feature",
+    name = "File stream mode is used when no higher layer sets one"
+)]
+fn file_stream_mode_is_used_when_no_higher_layer_sets_one(cli_layering_world: CliLayeringWorld) {
+    let _ = cli_layering_world;
+}
+
+#[scenario(
+    path = "tests/features/harness_cli_layering.feature",
+    name = "Environment stream mode overrides the configuration file"
+)]
+fn environment_stream_mode_overrides_the_configuration_file(cli_layering_world: CliLayeringWorld) {
+    let _ = cli_layering_world;
+}
+
+#[scenario(
+    path = "tests/features/harness_cli_layering.feature",
+    name = "An invalid stream mode is rejected"
+)]
+fn an_invalid_stream_mode_is_rejected(cli_layering_world: CliLayeringWorld) {
     let _ = cli_layering_world;
 }

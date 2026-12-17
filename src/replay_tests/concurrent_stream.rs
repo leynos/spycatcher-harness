@@ -32,6 +32,9 @@ fn concurrent_sequential_replay_preserves_stream_events_once_each() {
         .map(|body| match body {
             ReplayBody::Events(events) => assert_stream_event_order(&events),
             ReplayBody::OneShot(_) => panic!("duplicate stream responses should be events"),
+            ReplayBody::Transcript(_) => {
+                panic!("parsed-mode stream responses should be events, not transcripts")
+            }
         })
         .collect::<Vec<_>>();
     event_ids.sort();

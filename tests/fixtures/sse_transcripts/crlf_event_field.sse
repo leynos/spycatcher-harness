@@ -1,0 +1,9 @@
+event: chunk
+data:{"id":"chunk-1","choices":[{"delta":{"content":"Hi"}}]}
+
+event: chunk
+data:{"id":"chunk-2","choices":[]}
+
+event: done
+data: [DONE]
+

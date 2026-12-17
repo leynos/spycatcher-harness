@@ -97,14 +97,15 @@ Replay-mode HTTP serving for `POST /v1/chat/completions` interactions is native
 in the harness. Replay starts a local server, loads the configured cassette
 read-only, matches inbound requests, and serves recorded non-stream body bytes
 or canonical SSE reconstructed from recorded stream events without constructing
-an upstream client. Byte-faithful raw transcript replay remains roadmap task
-`2.1.3`. Verify mode remains a later slice. VidaiMock can be used as an
-optional replay backend to simulate time-to-first-token (TTFT), jitter, and
-chaos failure modes that it explicitly advertises.[^11] Comment frames are
-preserved and re-emitted in replay output, but they do not participate in
-canonical stream matching; comment-only differences do not cause a stream
-transcript mismatch. During replay, embedded newlines in comment and data
-payloads are serialized as one SSE field line per payload line.
+an upstream client. Raw-transcript replay mode emits the recorded bytes
+verbatim in event-aligned frames (see "Streaming capture and replay"). Verify
+mode remains a later slice. VidaiMock can be used as an optional replay backend
+to simulate time-to-first-token (TTFT), jitter, and chaos failure modes that it
+explicitly advertises.[^11] Comment frames are preserved and re-emitted in
+replay output, but they do not participate in canonical stream matching;
+comment-only differences do not cause a stream transcript mismatch. During
+replay, embedded newlines in comment and data payloads are serialized as one
+SSE field line per payload line.
 
 A short diagram description follows. The diagram shows the record/replay data
 flow and the adapter boundary.
@@ -269,10 +270,41 @@ per payload line, and recorded event order is preserved. If the cassette omits
 matching, so comment-only differences are ignored while replay output still
 preserves recorded comments.
 
-Parsed-event stream replay is intentionally not byte-faithful: it emits a
-canonical SSE representation from the recorded event model rather than the raw
-`raw_transcript` bytes. Byte-faithful replay of exact upstream framing remains
-roadmap task `2.1.3`.
+Stream replay has two modes, selected by `replay.stream_mode`
+([ADR 0003](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md)):
+
+- **`parsed_events`** (the default) emits a canonical SSE representation from
+  the recorded event model. It is intentionally not byte-faithful: it always
+  ends lines with a line feed, always writes `data:` plus one space, and drops
+  the fields the parser ignores.
+- **`raw_transcript`** replays the recorded `raw_transcript` bytes verbatim.
+  No line-ending normalization, comment stripping, synthetic terminator, or BOM
+  handling is applied, and the parsed events are never consulted.
+
+Raw mode writes the bytes as _event-aligned frames_: one HTTP body chunk per
+SSE dispatch boundary. Upstream chunk boundaries were never persisted and TCP
+does not preserve them, so the strongest boundary property available is that
+every chunk the harness writes ends where a conformant client dispatches an
+event, and no chunk splits a carriage return from its line feed or a multi-byte
+UTF-8 character from itself. This also gives roadmap task `3.1.1` candidate
+timing insertion points.
+
+The frame boundary comes from `src/sse_frames.rs`, a pure kernel whose abstract
+model and four postconditions (ordered, terminated, sound, gap-free over the
+dispatch ends) are stated in its module comment and proved with Verus
+([ADR 0004](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md)). The
+adapter `src/server/replay_transcript.rs` slices the recorded bytes by those
+offsets after the replay engine's mutex is released.
+
+Two behaviours are specific to raw mode. A matched interaction with recorded
+events but an empty `raw_transcript` — possible only in a hand-authored
+cassette — is answered with HTTP `501` and error kind `unsupported_stream`
+during the peek, so the interaction is not consumed; an empty transcript with
+no events replays an empty body. At start-up, raw mode parses each stream
+interaction's transcript once and logs at most ten warnings plus one summary
+for interactions whose events no longer match the bytes, with the fixed reason
+categories `empty_transcript`, `invalid_utf8`, `incomplete_transcript`, and
+`events_differ`. Start-up never fails because of one.
 
 Replay intentionally does not reconstruct transport framing, hop-by-hop
 headers, or `content-length` because those are not part of the cassette
@@ -467,7 +499,8 @@ Replay strategy:
     differences do not cause a mismatch.
 - Replay inserts `text/event-stream` when a stream cassette omits a
   `content-type` response header.
-- Byte-faithful replay from raw transcript bytes remains roadmap task `2.1.3`.
+- Raw-transcript replay emits the recorded bytes verbatim in event-aligned
+  frames; parsed-event replay remains the default.
 - Provide a configuration flag to apply “physics” timing:
   - TTFT delay before first token.
   - Inter-chunk spacing (fixed or recorded).
@@ -564,8 +597,10 @@ prepares canonical replay requests. Record streaming is orchestrated in
 `src/server/record_stream/mod.rs`, with chunk and completion state in its
 private `state.rs` child. The adapter-neutral replay context, response, body
 and error contracts live in `src/replay_types.rs`; they retain crate-visible
-access and are re-exported through `src/replay.rs`. Record-mode application
-state construction from validated configuration lives in the private
+access and are re-exported through `src/replay.rs`. How a matched recording
+becomes a response body by stream mode lives in `src/replay_response.rs`, and
+the SSE dispatch-boundary kernel in `src/sse_frames.rs`. Record-mode
+application state construction from validated configuration lives in the private
 `src/server/record_state.rs` child. The existing `RecordAppState::from_config`
 API and its initialization behaviour are preserved.
 
@@ -1180,9 +1215,19 @@ avoiding time commitments.
   documentation.
 - **Streaming fidelity edge cases**: SSE proxying can break clients if frame
   boundaries or headers differ. OpenRouter’s comment frames and mid-stream
-  error reporting increase edge cases.[^2][^3] Mitigation: record raw byte
-  transcript and replay it verbatim as an option; test against representative
-  SSE clients.
+  error reporting increase edge cases.[^2][^3] Mitigation, delivered by task
+  `2.1.3`: raw-transcript replay emits the recorded bytes verbatim as an
+  option, and representative SSE clients are tested against both modes (see
+  [ADR 0003](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md)).
+  Raw mode reproduces upstream quirks rather than smoothing them, so a
+  lone-CR-terminated final event that a client drops stays dropped; the users'
+  guide says so.
+- **Redaction gaps in raw transcripts**: `raw_transcript` is replayed verbatim
+  in raw mode, so a redaction pass that scrubs only `events` leaves the
+  original bytes replayable. Mitigation: raw mode warns at start-up when a
+  transcript disagrees with its events, and roadmap task `2.2.1` requires
+  `verify` to reject unredacted `raw_transcript` bytes even when `events` have
+  been scrubbed.
 - **Request drift due to metadata**: Agents may include run IDs or timestamps
   in `metadata`, breaking strict matching. Mitigation: configurable
   normalization rules with explicit ignored JSON paths and clear mismatch
@@ -1199,6 +1244,24 @@ avoiding time commitments.
 ## Implementation decisions
 
 Decisions recorded during implementation that refine or clarify the design.
+
+### Byte-faithful stream replay (task 2.1.3)
+
+Stream replay mode, event-aligned raw framing, the empty-transcript `501`, and
+the start-up consistency warning are recorded in
+[ADR 0003](adrs/adr-0004-select-stream-replay-mode-and-event-aligned-raw-frames.md).
+The Verus proof of the frame kernel is recorded in
+[ADR 0004](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md). Two
+implementation details are worth stating here because they constrain future
+edits:
+
+- Frame ends are computed after the replay engine's mutex is released, so no
+  transcript scanning happens under the lock. The domain clones the recorded
+  bytes and returns them; the Axum adapter converts them to `Bytes` once and
+  slices per frame without copying.
+- Raw mode never uses the 64 KiB eager path. Frame alignment is the point of
+  the mode, and buffering a small transcript into one `Content-Length` body
+  would discard the boundaries the caller asked for.
 
 ### Path types (task 1.1.1)
 

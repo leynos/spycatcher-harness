@@ -1,0 +1,227 @@
+//! Unit tests for the raw-transcript body adapter.
+
+use axum::body::{Body, Bytes, to_bytes};
+use rstest::rstest;
+
+use super::*;
+use crate::{
+    protocol::{CHAT_COMPLETIONS_PATH, CHAT_COMPLETIONS_PROTOCOL_ID},
+    server::test_metrics::StreamMetricRecorder,
+};
+
+#[rstest]
+#[tokio::test]
+async fn frames_are_the_kernel_slices_for_a_small_transcript() {
+    let transcript = b"event: chunk\r\ndata:{\"a\":1}\r\n\r\n: c\r\n\r\ndata: [DONE]\r\n\r\n";
+
+    let frames = drain(body_for(transcript, 2)).await;
+
+    let expected = expected_frames(transcript);
+    assert_eq!(
+        frames, expected,
+        "each body frame must equal one kernel slice of the transcript",
+    );
+    assert_eq!(
+        concatenated(&frames),
+        transcript,
+        "the frames must rebuild the recorded bytes",
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn empty_transcript_produces_an_empty_body() {
+    let frames = drain(body_for(b"", 0)).await;
+
+    assert!(
+        frames.is_empty(),
+        "a recording that streamed nothing produces no frames",
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn single_unterminated_event_is_one_frame() {
+    let transcript = b"data: unfinished";
+
+    let frames = drain(body_for(transcript, 1)).await;
+
+    assert_eq!(
+        frames,
+        vec![Bytes::from_static(transcript)],
+        "an incomplete final event is replayed as one remainder frame",
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn seventy_kibibyte_transcript_stays_frame_aligned() {
+    let mut transcript = Vec::new();
+    for index in 0..4_000 {
+        transcript.extend_from_slice(format!("data: chunk-{index}\n\n").as_bytes());
+    }
+    assert!(
+        transcript.len() > 64 * 1024,
+        "the transcript must exceed the eager stream limit",
+    );
+
+    let frames = drain(body_for(&transcript, 4_000)).await;
+
+    assert_eq!(
+        frames.len(),
+        transcript
+            .windows(2)
+            .filter(|window| *window == b"\n\n")
+            .count(),
+        "one frame per blank line, past the eager limit as before it",
+    );
+    assert_eq!(concatenated(&frames), transcript);
+}
+
+#[rstest]
+#[tokio::test]
+async fn pathological_line_feeds_yield_one_frame_per_line_feed() {
+    let transcript = vec![b'\n'; 4096];
+
+    let frames = drain(body_for(&transcript, 0)).await;
+
+    assert_eq!(
+        frames.len(),
+        transcript.len(),
+        "each line feed dispatches, so each is its own frame",
+    );
+    assert_eq!(
+        concatenated(&frames),
+        transcript,
+        "a pathological transcript still replays byte for byte",
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn one_megabyte_transcript_still_concatenates() {
+    // The plan's 1 MiB case, drained frame by frame: `to_bytes` would cap the
+    // read, so this asserts on the concatenation rather than one eager body.
+    let transcript = vec![b'\n'; 1024 * 1024];
+
+    let body = body_for(&transcript, 0);
+    let total = drain_and_count(body).await;
+
+    assert_eq!(
+        total,
+        transcript.len(),
+        "a 1 MiB transcript must replay every byte exactly once",
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn raw_framed_delivery_is_recorded_with_the_event_count() {
+    let recorder = StreamMetricRecorder::default();
+    let _recorder_guard = metrics::set_default_local_recorder(&recorder);
+
+    let _frames = drain(body_for(b"data: a\n\n", 7)).await;
+
+    assert!(
+        recorder.has_counter_with_label(
+            "spycatcher.replay.stream.delivery.total",
+            "delivery",
+            StreamDeliveryMode::RawFramed.as_str(),
+        ),
+        "raw framing must be distinguishable from eager and streamed delivery",
+    );
+    assert_eq!(
+        recorder.increment_summary(
+            "spycatcher.replay.stream.delivery.total",
+            &[("delivery", "raw_framed"), ("outcome", "replayed")],
+        ),
+        (1, 1),
+        "raw framing must increment the delivery counter exactly once",
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn rendered_body_equals_the_transcript_byte_for_byte() {
+    let transcript = b"\xEF\xBB\xBF\n\ndata: \xff\r\rdata: a\r\n\r\n";
+
+    let body = body_for(transcript, 2);
+    let rendered = to_bytes(body, 1024)
+        .await
+        .expect("the body should be readable");
+
+    assert_eq!(
+        rendered.as_ref(),
+        transcript,
+        "the HTTP body bytes must equal the recorded transcript exactly",
+    );
+}
+
+#[rstest]
+fn final_frame_dispatch_detection_separates_complete_from_truncated() {
+    assert!(
+        !is_final_frame_a_dispatch(&[9], 9),
+        "a single frame on a complete transcript is not a dispatch-only final frame",
+    );
+    assert!(
+        is_final_frame_a_dispatch(&[9, 18], 18),
+        "a later dispatch before the final end marks the transcript as event aligned",
+    );
+    assert!(
+        !is_final_frame_a_dispatch(&[], 0),
+        "an empty transcript has no dispatch final frame",
+    );
+}
+
+/// Builds a transcript body carrying `event_count` recorded events.
+fn body_for(transcript: &[u8], event_count: usize) -> Body {
+    build_transcript_body(
+        RawTranscriptBody {
+            bytes: transcript.to_vec(),
+            event_count,
+        },
+        &labels(),
+    )
+}
+
+/// Drains a body into its frames.
+async fn drain(body: Body) -> Vec<Bytes> { collect_frames(body).await }
+
+/// Drains a body frame by frame, returning the total byte count.
+async fn drain_and_count(body: Body) -> usize {
+    use futures_util::StreamExt;
+
+    let mut stream = body.into_data_stream();
+    let mut total = 0;
+    while let Some(chunk) = stream.next().await {
+        total += chunk.map(|bytes| bytes.len()).unwrap_or_default();
+    }
+    total
+}
+
+/// Returns the kernel's slices of `transcript`, as the adapter should emit them.
+fn expected_frames(transcript: &[u8]) -> Vec<Bytes> {
+    let bytes = Bytes::copy_from_slice(transcript);
+    let ends = event_frame_ends(&bytes);
+    let mut frames = Vec::with_capacity(ends.len());
+    let mut cursor = 0;
+    for end in ends {
+        frames.push(bytes.slice(cursor..end));
+        cursor = end;
+    }
+    frames
+}
+
+/// Concatenates frames, asserting the total length is preserved.
+fn concatenated(frames: &[Bytes]) -> Vec<u8> {
+    let mut combined = Vec::with_capacity(frames_len(frames));
+    for frame in frames {
+        combined.extend_from_slice(frame);
+    }
+    combined
+}
+
+/// Returns the metric labels used by raw replay.
+fn labels() -> ReplayMetricLabels {
+    ReplayMetricLabels::new(CHAT_COMPLETIONS_PROTOCOL_ID, CHAT_COMPLETIONS_PATH)
+}

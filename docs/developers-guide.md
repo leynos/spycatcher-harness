@@ -312,9 +312,11 @@ internal modules:
 | `i18n`                 | Internationalization via Fluent                                            |
 | `protocol`             | Protocol identifiers and request-shape helpers                             |
 | `replay`               | Adapter-neutral replay service and replay error types                      |
+| `replay_consistency`   | Start-up transcript/event consistency check for raw replay                 |
 | `replay_observability` | Replay-mode metrics labels and emitters                                    |
 | `server`               | Axum HTTP servers: routing, handlers, state, graceful shutdown             |
 | `sse`                  | Incremental Server-Sent Events parser used by stream recording             |
+| `sse_frames`           | Pure kernel locating SSE dispatch boundaries in recorded transcript bytes  |
 | `upstream`             | Outbound HTTP adapter: URL construction, secret resolution, reqwest client |
 
 _Table 1: Top-level library modules._
@@ -545,10 +547,13 @@ external consumers or HTTP body construction. Use
 `ReplayMatchEngine::with_policy(cassette, mode, policy)` to configure a
 `StreamCanonicalPolicy`, and use `ReplayMatchEngine::stream_policy()` when a
 verification surface needs to read the configured policy. The Axum replay path
-still constructs response bodies from recorded events in
-`src/server/replay_stream.rs`; if a stream-shaped request matches a cassette
-entry that has no recorded stream response, `src/server/replay_handler.rs` maps
-the replay error to HTTP `501` with the `stream_cassette_required` error code.
+constructs parsed-mode response bodies from recorded events in
+`src/server/replay_stream.rs` and raw-mode bodies from recorded bytes in
+`src/server/replay_transcript.rs`. If a stream-shaped request matches a
+cassette entry that has no recorded stream response,
+`src/server/replay_handler.rs` maps the replay error to HTTP `501` with the
+`stream_cassette_required` error code; an empty `raw_transcript` with recorded
+events maps to `501` `unsupported_stream`.
 
 Replay state must not hold `UpstreamConfig`, `ReqwestUpstreamClient`, an
 environment provider, or any outbound transport trait. This is the compile-time
@@ -562,8 +567,13 @@ the bounded metric label type, replay-mode constants, and metric emitters used
 by `ReplayService`, `replay_handler`, and `replay_stream`. It emits through the
 `metrics` facade only; library code must not install recorders or exporters.
 Keep metric labels low-cardinality (`protocol`, `route`, `outcome`, `reason`,
-and stream `delivery`). Cassette names, hashes, interaction identifiers, and
-user input belong in tracing fields or logs, not metric labels.
+and stream `delivery`). The stream `delivery` label has three values: `eager`
+and `streamed` for parsed-mode bodies, and `raw_framed` for raw-transcript
+bodies. Raw mode still records the recorded event count in
+`spycatcher.replay.stream.events`, so that histogram keeps its meaning even
+though the bytes, not the events, determine the body. Cassette names, hashes,
+interaction identifiers, and user input belong in tracing fields or logs, not
+metric labels.
 
 ### `Clock` and `SystemClock` (`src/server/record_metadata.rs`)
 
@@ -629,6 +639,38 @@ stay inside `spawn_blocking`.
 Future streaming protocol work should keep this split: parser state and
 protocol event classification stay outside HTTP adapters, while Axum response
 body construction and reqwest polling stay in server/upstream adapters.
+
+#### Frame kernel (`src/sse_frames.rs`)
+
+`src/sse_frames.rs` owns one decision: where a recorded transcript may be split
+so that every chunk ends at an SSE dispatch boundary. It takes `&[u8]` and
+returns `Vec<usize>`; it has no I/O, state, `bytes`, `axum`, or `tokio`
+dependency. The module comment states the abstract model and the four
+postconditions (ordered, terminated, sound, gap-free), and `verus/lib.rs`
+proves them for all input lengths
+([ADR 0004](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md)).
+
+Re-use policy: `sse_frames` is the only production code that decides SSE
+dispatch boundaries over raw bytes. Replay adapters call it today, and the
+timing work in roadmap task `3.1.1` will call it to place delays between
+frames. No other production module may scan a transcript for blank lines; test
+oracles in `src/sse_frames_oracles.rs` are the deliberate exception. Keep the
+module free of types Verus cannot include, and keep the kernel's body inside
+`verified_kernel_function!` so Cargo and Verus compile the same code. If a
+change requires new ghost annotations, extend `src/sse_frames_macros.rs` rather
+than introducing a second expansion shape.
+
+`src/server/replay_transcript.rs` is the Axum adapter. It converts the recorded
+bytes to `Bytes` once, calls the kernel, and yields `bytes.slice(start..end)`
+per frame, so slicing copies nothing. Frame ends are computed after the replay
+engine's mutex is released; do not move that call under the lock.
+
+`src/replay_consistency.rs` is the only place replay compares transcripts with
+recorded events. Its `check_raw_transcripts` is pure; the bounded warning
+emission lives in `src/replay_consistency_log.rs`, because how many lines to
+log is an operational decision rather than a cassette question. The `verify`
+task (`2.2.1`) may reuse the check when it enforces redaction of both
+representations.
 
 `src/cassette/stream_canonical.rs` provides
 `canonicalize_events(events, policy)` for stream-event comparison policies. The
