@@ -101,11 +101,7 @@ while (cursor < length) invariant(
     if byte == b'\n' || byte == b'\r' {
         // A CR directly followed by an LF is one CRLF terminator, so the frame
         // end is past both bytes and never splits the pair.
-        let line_end = if byte == b'\r' && cursor + 1 < length && transcript[cursor + 1] == b'\n' {
-            cursor + 2
-        } else {
-            cursor + 1
-        };
+        let line_end = cursor + terminator_len(transcript, cursor);
         if cursor == line_start {
             ends.push(line_end);
         }
@@ -121,6 +117,16 @@ after {
     }
     ends
 }
+}
+
+/// Returns the length of the line terminator beginning at `cursor`.
+///
+/// A CR directly followed by an LF is one CRLF terminator; every other
+/// terminator is one byte. `cursor` must be within the transcript.
+fn terminator_len(transcript: &[u8], cursor: usize) -> usize {
+    let is_crlf =
+        transcript.get(cursor) == Some(&b'\r') && transcript.get(cursor + 1) == Some(&b'\n');
+    if is_crlf { 2 } else { 1 }
 }
 
 #[cfg(test)]
