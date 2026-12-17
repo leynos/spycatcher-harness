@@ -47,6 +47,12 @@ CARGO_FLAGS ?= --all-targets --all-features
 CLIPPY_FLAGS ?= $(CARGO_FLAGS) -- $(RUST_FLAGS)
 TEST_FLAGS ?= $(CARGO_FLAGS)
 TEST_CMD := $(if $(shell $(CARGO) nextest --version 2>/dev/null),nextest run,test)
+# The ignored SSE client suite runs only through its own target. nextest and
+# `cargo test` place "run ignored tests only" differently: nextest takes the
+# test-binary selector before its own flag, while `cargo test` needs the flag
+# after `--`. Both forms are spelled here rather than assumed; CI has no
+# nextest, so the `cargo test` form is the one it uses.
+HAVE_NEXTEST := $(shell $(CARGO) nextest --version 2>/dev/null)
 MDLINT ?= $(shell command -v markdownlint-cli2 2>/dev/null || printf '%s' "$$HOME/.bun/bin/markdownlint-cli2")
 # `make fmt` and `make check-fmt` call mdtablefix directly. `--git` selects the
 # Markdown files Git tracks and `--include-untracked` adds the untracked files
@@ -115,7 +121,11 @@ verus-mutation: ## Confirm each kernel mutant is rejected with its predicate nam
 		scripts/verus_frame_mutation.py .
 
 test-sse-clients: ## Run the OpenAI Python SDK compatibility check
+ifdef HAVE_NEXTEST
 	$(GATE_RUSTFLAGS) $(CARGO) nextest run --run-ignored only --test sse_python_client
+else
+	$(GATE_RUSTFLAGS) $(CARGO) test --test sse_python_client -- --ignored
+endif
 
 test-workflow-contracts: ## Check the CV-005 CodeScene workflow contracts
 	$(CV005_CONTRACTS) check --repository .
