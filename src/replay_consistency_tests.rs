@@ -58,44 +58,36 @@ fn empty_transcript_without_events_is_consistent() {
     );
 }
 
+/// A cassette whose transcript and events disagree, and the reason it names.
 #[rstest]
-fn edited_events_are_reported_as_differing() {
-    let cassette =
-        cassette_with_streams(vec![stream(b"data: original\n\n", vec![data("redacted")])]);
+#[case::edited_events(
+    b"data: original\n\n".as_slice(),
+    "redacted",
+    InconsistencyReason::EventsDiffer,
+)]
+#[case::invalid_utf8(
+    b"data: \xff\n\n".as_slice(),
+    "\u{fffd}",
+    InconsistencyReason::InvalidUtf8,
+)]
+#[case::incomplete(
+    b"data: unfinished".as_slice(),
+    "unfinished",
+    InconsistencyReason::IncompleteTranscript,
+)]
+fn a_disagreeing_transcript_names_its_reason(
+    #[case] transcript: &[u8],
+    #[case] recorded_event: &str,
+    #[case] expected: InconsistencyReason,
+) {
+    let cassette = cassette_with_streams(vec![stream(transcript, vec![data(recorded_event)])]);
 
     let report = check_raw_transcripts(&cassette);
 
     assert_eq!(
         report.inconsistencies.first().map(|entry| entry.reason),
-        Some(InconsistencyReason::EventsDiffer),
-        "events that no longer match the bytes name the events-differ reason",
-    );
-}
-
-#[rstest]
-fn invalid_utf8_transcript_is_reported() {
-    let cassette = cassette_with_streams(vec![stream(b"data: \xff\n\n", vec![data("\u{fffd}")])]);
-
-    let report = check_raw_transcripts(&cassette);
-
-    assert_eq!(
-        report.inconsistencies.first().map(|entry| entry.reason),
-        Some(InconsistencyReason::InvalidUtf8),
-        "bytes that cannot be decoded name the invalid-utf8 reason",
-    );
-}
-
-#[rstest]
-fn incomplete_transcript_is_reported() {
-    let cassette =
-        cassette_with_streams(vec![stream(b"data: unfinished", vec![data("unfinished")])]);
-
-    let report = check_raw_transcripts(&cassette);
-
-    assert_eq!(
-        report.inconsistencies.first().map(|entry| entry.reason),
-        Some(InconsistencyReason::IncompleteTranscript),
-        "a transcript that ends mid-event names the incomplete reason",
+        Some(expected),
+        "the report must name {expected:?} for this transcript",
     );
 }
 

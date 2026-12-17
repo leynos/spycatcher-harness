@@ -16,6 +16,21 @@
 //!
 //! All three are compiled out of production builds.
 
+/// A one-based offset into a transcript, where `1` is the first byte's end.
+///
+/// The abstract model talks about positions rather than indices; naming the
+/// distinction stops a byte offset and a frame end being confused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Position(pub(crate) usize);
+
+impl Position {
+    /// Returns the zero-based offset of the byte this position ends.
+    const fn index(self) -> Option<usize> { self.0.checked_sub(1) }
+
+    /// Returns the raw one-based value.
+    const fn value(self) -> usize { self.0 }
+}
+
 /// Name of the `frames_ordered` postcondition.
 pub(crate) const PREDICATE_ORDERED: &str = "frames_ordered";
 /// Name of the `frames_terminated` postcondition.
@@ -37,16 +52,13 @@ pub(crate) const PREDICATE_GAP_FREE: &str = "frames_gap_free";
 /// is_eol_end(b"a\r\n", 3) == true    // the LF ends the line
 /// is_eol_end(b"a\r", 2)   == true    // a trailing lone CR terminates
 /// ```
-pub(crate) fn is_eol_end(transcript: &[u8], position: usize) -> bool {
-    let Some(previous) = position
-        .checked_sub(1)
-        .and_then(|index| transcript.get(index))
-    else {
+pub(crate) fn is_eol_end(transcript: &[u8], position: Position) -> bool {
+    let Some(previous) = position.index().and_then(|index| transcript.get(index)) else {
         return false;
     };
     match *previous {
         b'\n' => true,
-        b'\r' => !matches!(transcript.get(position), Some(b'\n')),
+        b'\r' => !matches!(transcript.get(position.value()), Some(b'\n')),
         _ => false,
     }
 }
@@ -62,11 +74,12 @@ pub(crate) fn is_eol_end(transcript: &[u8], position: usize) -> bool {
 /// eol_start(b"ab\r\n", 4) == 2
 /// eol_start(b"ab\n", 3)   == 2
 /// ```
-pub(crate) fn eol_start(transcript: &[u8], position: usize) -> usize {
-    let is_crlf = position >= 2
-        && transcript.get(position - 1) == Some(&b'\n')
-        && transcript.get(position - 2) == Some(&b'\r');
-    if is_crlf { position - 2 } else { position - 1 }
+pub(crate) fn eol_start(transcript: &[u8], position: Position) -> Position {
+    let value = position.value();
+    let is_crlf = value >= 2
+        && transcript.get(value - 1) == Some(&b'\n')
+        && transcript.get(value - 2) == Some(&b'\r');
+    Position(if is_crlf { value - 2 } else { value - 1 })
 }
 
 /// Reports whether `position` is a dispatch end under the model.
@@ -81,12 +94,12 @@ pub(crate) fn eol_start(transcript: &[u8], position: usize) -> usize {
 /// is_dispatch_end(b"a\n\n", 3) == true    // the second LF closes an empty line
 /// is_dispatch_end(b"a\n", 2)   == false   // the line holds "a"
 /// ```
-pub(crate) fn is_dispatch_end(transcript: &[u8], position: usize) -> bool {
+pub(crate) fn is_dispatch_end(transcript: &[u8], position: Position) -> bool {
     if !is_eol_end(transcript, position) {
         return false;
     }
     let start = eol_start(transcript, position);
-    start == 0 || is_eol_end(transcript, start)
+    start.value() == 0 || is_eol_end(transcript, start)
 }
 
 /// Computes the expected frame ends directly from the model's definitions.
@@ -104,7 +117,9 @@ pub(crate) fn is_dispatch_end(transcript: &[u8], position: usize) -> bool {
 pub(crate) fn local_oracle(transcript: &[u8]) -> Vec<usize> {
     let length = transcript.len();
     let mut ends: Vec<usize> = (1..=length)
+        .map(Position)
         .filter(|position| is_dispatch_end(transcript, *position))
+        .map(Position::value)
         .collect();
     push_length_unless_last(&mut ends, length);
     ends
@@ -218,7 +233,7 @@ fn terminated_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static st
 fn sound_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str> {
     let non_final = ends.len().saturating_sub(1);
     for end in ends.iter().take(non_final) {
-        if !is_dispatch_end(transcript, *end) {
+        if !is_dispatch_end(transcript, Position(*end)) {
             return Some(PREDICATE_SOUND);
         }
     }
@@ -230,7 +245,7 @@ fn gap_free_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str>
     let mut previous = 0;
     for end in ends {
         for position in (previous + 1)..*end {
-            if is_dispatch_end(transcript, position) {
+            if is_dispatch_end(transcript, Position(position)) {
                 return Some(PREDICATE_GAP_FREE);
             }
         }

@@ -67,13 +67,19 @@ fn invalid_stream_mode_fails_startup(
     );
 }
 
-/// Proves a valid raw-transcript mode from the environment starts and stops.
+/// Proves a valid raw-transcript mode starts and shuts down cleanly.
 #[rstest]
-fn raw_transcript_mode_from_the_environment_starts_cleanly() {
+#[case::environment(true)]
+#[case::flag(false)]
+fn raw_transcript_mode_starts_cleanly(#[case] via_environment: bool) {
     let fixture = ReplayFixture::new();
     fixture.write_cassette();
     let mut command = fixture.replay_command();
-    command.env(STREAM_MODE_ENV, "raw_transcript");
+    if via_environment {
+        command.env(STREAM_MODE_ENV, "raw_transcript");
+    } else {
+        command.args(["--stream-mode", "raw_transcript"]);
+    }
 
     let output = command.output().expect("CLI process should execute");
 
@@ -81,24 +87,6 @@ fn raw_transcript_mode_from_the_environment_starts_cleanly() {
         output.status.code(),
         Some(0),
         "a valid raw-transcript mode should start and shut down: {}",
-        String::from_utf8_lossy(&output.stderr),
-    );
-}
-
-/// Proves the command-line flag starts the harness in raw-transcript mode.
-#[rstest]
-fn raw_transcript_mode_from_the_flag_starts_cleanly() {
-    let fixture = ReplayFixture::new();
-    fixture.write_cassette();
-    let mut command = fixture.replay_command();
-    command.args(["--stream-mode", "raw_transcript"]);
-
-    let output = command.output().expect("CLI process should execute");
-
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "the raw_transcript flag should be accepted: {}",
         String::from_utf8_lossy(&output.stderr),
     );
 }

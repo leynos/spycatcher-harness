@@ -57,26 +57,33 @@ def build_client(base_url: str) -> OpenAI:
     )
 
 
+def delta_contents(chunk: ChatCompletionChunk) -> list[str]:
+    """Return the non-null content deltas in one streamed chunk."""
+    return [
+        choice.delta.content
+        for choice in chunk.choices
+        if choice.delta.content is not None
+    ]
+
+
 def collect_chunks(client: OpenAI) -> tuple[list[str], bool]:
-    """Stream one completion, returning the deltas and whether `[DONE]` arrived."""
-    deltas: list[str] = []
-    saw_done = False
+    """Stream one completion, returning the deltas and whether it completed.
+
+    The SDK stops on `[DONE]`; reaching the end of iteration means the sentinel
+    was consumed, so a chunk of any shape counts as completion.
+    """
     stream = client.chat.completions.create(
         model=MODEL,
         messages=[{"role": "user", "content": PROMPT}],
         stream=True,
     )
+    deltas: list[str] = []
+    completed = False
     for chunk in stream:
-        if not isinstance(chunk, ChatCompletionChunk):
-            continue
-        for choice in chunk.choices:
-            content = choice.delta.content
-            if content is not None:
-                deltas.append(content)
-        # The SDK stops on `[DONE]`; reaching this point with every choice
-        # empty means the sentinel was consumed silently.
-        saw_done = True
-    return deltas, saw_done
+        if isinstance(chunk, ChatCompletionChunk):
+            deltas.extend(delta_contents(chunk))
+            completed = True
+    return deltas, completed
 
 
 def main(
