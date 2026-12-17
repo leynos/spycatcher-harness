@@ -10,16 +10,19 @@ carries the kernel on its own.
 
 What exists today: the `#[path]` bridge compiles the production kernel under
 Verus with its ghost code confined to the macro expansion, the pinned tooling
-resolves, and the supporting lemmas verify — `eol_end` iff a terminator's own
-end, the CRLF interior dispatching nothing, a non-empty line's terminator not
-dispatching, a non-terminator advance creating no dispatch end, push
-preservation, monotonicity, and gap freedom for an interior frame. The open
-obligation is the loop invariant and the post-loop derivation of the four
-postconditions. `make verus`, `make verus-selftest`, and `make verus-mutation`
-are developer tools only: they are absent from `make all`, `make test`, and
-`make lint`, and no CI workflow runs them, so an incomplete proof blocks no
-merge. Revisit when the proof completes, at which point this ADR moves to
-Accepted and its gates arm.
+resolves, and the specification, witnesses and loop invariants are in the tree.
+No obligation is discharged at this head; work on the supporting lemmas exists
+only in a scratch sandbox and is not part of the published scaffold. The lemmas
+that did verify there were — `eol_end` iff a terminator's own end, the CRLF
+interior dispatching nothing, a non-empty line's terminator not dispatching, a
+non-terminator advance creating no dispatch end, push preservation,
+monotonicity, and gap freedom for an interior frame. The open obligation is the
+loop invariant and the post-loop derivation of the four postconditions.
+`make verus`, `make verus-selftest`, and `make verus-mutation` are developer
+tools only: they are absent from `make all`, `make test`, and `make lint`, and
+no CI workflow runs them, so an incomplete proof blocks no merge. Revisit when
+the proof completes, at which point this ADR moves to Accepted and its gates
+arm.
 
 > This ADR is unrelated to concordat's ADR-0004. The "Amended by ADR-0004"
 > banner on [ADR 0002](adr-0002-adopt-the-rust-build-standard.md) refers to
@@ -89,14 +92,14 @@ desynchronizes at some larger length is invisible to both.
 
 ## What is and is not proved
 
-Proved, in `verus/lib.rs` with `verus/sse_frames_spec.rs`: `frames_ordered`,
+Intended, in `verus/lib.rs` with `verus/sse_frames_spec.rs`: `frames_ordered`,
 `frames_terminated`, `frames_sound`, `frames_gap_free` for every input; and, as
 lemmas, that every dispatch point is a frame end (completeness) and that the
-four postconditions determine the frame ends uniquely (uniqueness).
-`verus/sse_frames_witnesses.rs` calls the kernel at execution level and asserts
-exact results, so the proof is not vacuous.
+four postconditions determine the frame ends uniquely (uniqueness). None of
+these is discharged at this head. `verus/sse_frames_witnesses.rs` is intended
+to show the specification is not vacuous once the proof completes.
 
-Not proved, and tested instead:
+Also not proved, and tested instead:
 
 - The adapter's slicing of `Bytes` by the returned offsets.
 - The mapping from configuration layers to the mode, and every other replay

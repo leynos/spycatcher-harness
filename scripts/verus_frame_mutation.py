@@ -127,6 +127,21 @@ def run_verus(scratch: Path) -> str:
     return f"{result[1]}\n{result[2]}"
 
 
+def baseline_verifies(repository: Path) -> bool:
+    """Report whether the unmutated proof verifies at all.
+
+    A mutation gate is only meaningful against a proof that passes: if the
+    baseline already fails, every mutant fails too, and the control would pass
+    without proving anything about the mutants.
+    """
+    with tempfile.TemporaryDirectory(prefix="verus-mutation-baseline-") as raw:
+        scratch = Path(raw)
+        copy_tree(repository, scratch)
+        output = run_verus(scratch)
+    marker_line = output.split(RESULT_MARKER, 1)[1].splitlines()[0] if RESULT_MARKER in output else ""
+    return "0 errors" in marker_line
+
+
 def check_mutation(repository: Path, mutation: Mutation) -> str | None:
     """Return an error message when the mutation is not rejected as required."""
     with tempfile.TemporaryDirectory(prefix=f"verus-mutation-{mutation.name}-") as raw:
@@ -158,6 +173,13 @@ def main(repository: Path) -> None:
     root = repository.resolve()
     if not (root / PROOF_RELATIVE_PATH).is_file():
         msg = f"{root} does not look like the repository root: {PROOF_RELATIVE_PATH} is missing"
+        raise SystemExit(msg)
+
+    if not baseline_verifies(root):
+        msg = (
+            "the unmutated proof does not verify, so a mutant's failure would not "
+            "show anything about the mutation; complete EP-M4 first"
+        )
         raise SystemExit(msg)
 
     failures = [

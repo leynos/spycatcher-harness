@@ -48,9 +48,10 @@
 //!
 //! The production body below is the function `verus/lib.rs` includes with
 //! `#[path]`, so a completed proof would constrain the shipped code. That proof
-//! is not complete: the supporting lemmas verify, but the loop invariant and
-//! the postconditions do not, so the exhaustive, property and negative-control
-//! tests carry the kernel today (see ADR 0005, which is Proposed).
+//! is not complete: the checked-in scaffold has the specification, the
+//! witnesses and the kernel's loop invariants, but no discharged obligation, so
+//! the exhaustive, property and negative-control tests carry the kernel today
+//! (see ADR 0005, which is Proposed).
 //!
 //! # Returned offsets
 //!
