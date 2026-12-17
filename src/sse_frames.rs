@@ -46,8 +46,11 @@
 //! is not stripped, matching `src/sse.rs`; the skipped dispatch point would
 //! have an empty data buffer and so dispatch nothing.
 //!
-//! The production body below is the verified function itself: `verus/lib.rs`
-//! includes it with `#[path]` and proves the postconditions for all lengths.
+//! The production body below is the function `verus/lib.rs` includes with
+//! `#[path]`, so a completed proof would constrain the shipped code. That proof
+//! is not complete: the supporting lemmas verify, but the loop invariant and
+//! the postconditions do not, so the exhaustive, property and negative-control
+//! tests carry the kernel today (see ADR 0005, which is Proposed).
 //!
 //! # Returned offsets
 //!
@@ -76,7 +79,7 @@ verified_kernel_function! {
 #[must_use]
 #[expect(
     clippy::indexing_slicing,
-    reason = "the Verus proof in verus/lib.rs establishes every index in bounds"
+    reason = "every index is guarded by the loop bound cursor < length; the               intended Verus proof would establish this, and is incomplete"
 )]
 pub(crate) fn event_frame_ends(transcript: &[u8]) -> Vec<usize>;
 ensures(result =>

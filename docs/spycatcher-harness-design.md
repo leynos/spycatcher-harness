@@ -291,8 +291,9 @@ timing insertion points.
 
 The frame boundary comes from `src/sse_frames.rs`, a pure kernel whose abstract
 model and four postconditions (ordered, terminated, sound, gap-free over the
-dispatch ends) are stated in its module comment and proved with Verus
-([ADR 0005](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md)). The
+dispatch ends) are stated in its module comment. A Verus proof is scaffolded
+but does not verify, so the exhaustive and property tests are the evidence
+([ADR 0005](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md), proposed). The
 adapter `src/server/replay_transcript.rs` slices the recorded bytes by those
 offsets after the replay engine's mutex is released.
 

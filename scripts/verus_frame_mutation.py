@@ -63,10 +63,11 @@ MUTATIONS: tuple[Mutation, ...] = (
     Mutation(
         name="crlf-lookahead",
         original=(
-            "let line_end = if byte == b'\\r' && cursor + 1 < length "
-            "&& transcript[cursor + 1] == b'\\n' {"
+            "let is_crlf =\n"
+            "        transcript.get(cursor) == Some(&b'\\r') "
+            "&& transcript.get(cursor + 1) == Some(&b'\\n');"
         ),
-        replacement="let line_end = if false {",
+        replacement="let is_crlf = false;",
         expected_predicate="frames_sound",
     ),
     Mutation(

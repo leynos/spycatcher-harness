@@ -75,11 +75,10 @@ entrypoint, and optional suite-local step, world, fixture, and helper modules.
   invariance, frame count bounded by terminator count) and a refinement
   property over structured transcripts: every frame parses on its own and the
   per-frame events concatenate to the whole transcript's events.
-- `verus/lib.rs` — the deductive proof for all lengths, plus
-  `verus/sse_frames_witnesses.rs`, which asserts exact results at execution
-  level so the proof is not vacuous. `make verus` runs it;
-  `make verus-selftest` requires a false proof to fail; `make verus-mutation`
-  requires three mutants to fail with their predicate named.
+- `verus/lib.rs` — the intended deductive proof for all lengths, plus
+  `verus/sse_frames_witnesses.rs`. The proof does not verify today: the
+  supporting lemmas do, but the loop invariant and the postconditions do not,
+  so `make verus` is a developer tool and not a gate.
 
 ### Representative streaming clients
 

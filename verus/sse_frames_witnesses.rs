@@ -15,43 +15,43 @@ use crate::frames_spec::*;
 verus! {
 
 /// One blank line dispatches at its end and ends the single frame there.
-proof fn witness_two_line_feeds() {
-    let s = seq![lf(), lf()];
-    let ends = event_frame_ends(s);
+fn witness_two_line_feeds() {
+    let s: Vec<u8> = vec![lf(), lf()];
+    let ends = event_frame_ends(&s);
     assert(ends@ == seq![1usize, 2usize]);
-    assert(frames_correct(s, ends@));
+    assert(frames_correct(s@, ends@));
 }
 
 /// A lone CR followed by a CRLF is two blank lines, not one.
-proof fn witness_cr_then_crlf() {
-    let s = seq![cr(), cr(), lf()];
-    let ends = event_frame_ends(s);
+fn witness_cr_then_crlf() {
+    let s: Vec<u8> = vec![cr(), cr(), lf()];
+    let ends = event_frame_ends(&s);
     assert(ends@ == seq![1usize, 3usize]);
-    assert(frames_correct(s, ends@));
+    assert(frames_correct(s@, ends@));
 }
 
 /// A complete event ends at its blank line, which is also the transcript end.
-proof fn witness_complete_event() {
-    let s = seq![b'd', b'a', b't', b'a', b':', b' ', b'a', lf(), lf()];
-    let ends = event_frame_ends(s);
+fn witness_complete_event() {
+    let s: Vec<u8> = vec![b'd', b'a', b't', b'a', b':', b' ', b'a', lf(), lf()];
+    let ends = event_frame_ends(&s);
     assert(ends@ == seq![9usize]);
-    assert(frames_correct(s, ends@));
+    assert(frames_correct(s@, ends@));
 }
 
 /// A truncated transcript's final frame is the remainder.
-proof fn witness_incomplete_final_event() {
-    let s = seq![b'a', cr()];
-    let ends = event_frame_ends(s);
+fn witness_incomplete_final_event() {
+    let s: Vec<u8> = vec![b'a', cr()];
+    let ends = event_frame_ends(&s);
     assert(ends@ == seq![2usize]);
-    assert(frames_correct(s, ends@));
+    assert(frames_correct(s@, ends@));
 }
 
 /// The empty transcript has no frames.
-proof fn witness_empty() {
-    let s = Seq::<u8>::empty();
-    let ends = event_frame_ends(s);
+fn witness_empty() {
+    let s: Vec<u8> = Vec::new();
+    let ends = event_frame_ends(&s);
     assert(ends@.len() == 0);
-    assert(frames_correct(s, ends@));
+    assert(frames_correct(s@, ends@));
 }
 
 } // verus!

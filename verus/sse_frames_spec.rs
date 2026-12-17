@@ -43,21 +43,23 @@ pub open spec fn dispatch_end(s: Seq<u8>, position: int) -> bool {
     }
 }
 
-/// Number of dispatch ends strictly before `position`.
-pub open spec fn dispatch_count_before(s: Seq<u8>, position: int) -> int
+/// Number of dispatch ends at or before `position`.
+pub open spec fn dispatch_count_up_to(s: Seq<u8>, position: int) -> int
     decreases position
 {
     if position <= 0 {
         0
     } else {
-        dispatch_count_before(s, position - 1)
+        dispatch_count_up_to(s, position - 1)
             + if dispatch_end(s, position) { 1 } else { 0 }
     }
 }
 
 /// The end of the frame beginning at `prev`, i.e. the least dispatch end after
 /// `prev`, or `s.len()` when no dispatch end follows.
-pub open spec fn next_end(s: Seq<u8>, prev: int) -> int {
+pub open spec fn next_end(s: Seq<u8>, prev: int) -> int
+    decreases s.len() - prev
+{
     if prev >= s.len() {
         s.len()
     } else if dispatch_end(s, prev + 1) {
