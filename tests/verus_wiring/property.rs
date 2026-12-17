@@ -2,7 +2,7 @@
 //!
 //! The `rstest` tables in `fixtures.rs` name one example per defect. They are an
 //! example set, not the whole input space, so these properties generate the
-//! shapes a hand-written case is likely to miss — wrapped values, option order,
+//! shapes a handwritten case is likely to miss — wrapped values, option order,
 //! whitespace, bundled flags, and reordered path lists — and assert that each
 //! reader agrees with a small reference model of the contract.
 //!
