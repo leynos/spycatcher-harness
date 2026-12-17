@@ -20,9 +20,20 @@ const PROVER_TARGETS: [&str; 4] = ["verus-install", "verus", "verus-selftest", "
 /// The result of a read, which the tests propagate with `?`.
 type Read<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// The text of a pinned tool file, as read from disk.
+struct Pin(String);
+
+impl Pin {
+    /// Returns the file's text without surrounding whitespace.
+    fn trimmed(&self) -> &str { self.0.trim() }
+}
+
+/// The text of the Makefile under test.
+struct Makefile(String);
+
 #[test]
 fn verus_version_pin_is_present_and_non_empty() {
-    let version = read(VERSION_FILE).expect("read the Verus version pin");
+    let version = Pin(read(VERSION_FILE).expect("read the Verus version pin"));
     assert_eq!(
         version_pin_problem(&version),
         None,
@@ -31,13 +42,14 @@ fn verus_version_pin_is_present_and_non_empty() {
 }
 
 /// Names what is wrong with the version pin, or `None` when it is valid.
-fn version_pin_problem(version: &str) -> Option<String> {
-    if version.trim().is_empty() {
+fn version_pin_problem(version: &Pin) -> Option<String> {
+    if version.trimmed().is_empty() {
         return Some(format!("{VERSION_FILE} is empty"));
     }
-    if version.trim().contains(char::is_whitespace) {
+    if version.trimmed().contains(char::is_whitespace) {
         return Some(format!(
-            "{VERSION_FILE} holds more than one name: {version:?}"
+            "{VERSION_FILE} holds more than one name: {:?}",
+            version.trimmed()
         ));
     }
     None
@@ -45,8 +57,8 @@ fn version_pin_problem(version: &str) -> Option<String> {
 
 #[test]
 fn checksum_file_covers_the_configured_archive() {
-    let version = read(VERSION_FILE).expect("read the Verus version pin");
-    let checksums = read(CHECKSUMS_FILE).expect("read the checksum file");
+    let version = Pin(read(VERSION_FILE).expect("read the Verus version pin"));
+    let checksums = Pin(read(CHECKSUMS_FILE).expect("read the checksum file"));
     assert_eq!(
         checksum_problem(&version, &checksums),
         None,
@@ -55,8 +67,9 @@ fn checksum_file_covers_the_configured_archive() {
 }
 
 /// Names what is wrong with the checksum file, or `None` when it is valid.
-fn checksum_problem(version: &str, checksums: &str) -> Option<String> {
-    let expected_name = format!("verus-{}-x86-linux.zip", version.trim());
+fn checksum_problem(version: &Pin, checksums: &Pin) -> Option<String> {
+    let expected_name = format!("verus-{}-x86-linux.zip", version.trimmed());
+    let checksums = &checksums.0;
     let Some(row) = checksums.lines().find(|line| line.contains(&expected_name)) else {
         return Some(format!("no checksum row for {expected_name}"));
     };
@@ -79,7 +92,7 @@ fn checksum_problem(version: &str, checksums: &str) -> Option<String> {
 
 #[test]
 fn prover_tools_ref_is_a_full_commit_hash() {
-    let reference = read(PROVER_TOOLS_REF).expect("read the runner pin");
+    let reference = Pin(read(PROVER_TOOLS_REF).expect("read the runner pin"));
     assert_eq!(
         prover_ref_problem(&reference),
         None,
@@ -88,8 +101,8 @@ fn prover_tools_ref_is_a_full_commit_hash() {
 }
 
 /// Names what is wrong with the runner pin, or `None` when it is valid.
-fn prover_ref_problem(reference: &str) -> Option<String> {
-    let trimmed = reference.trim();
+fn prover_ref_problem(reference: &Pin) -> Option<String> {
+    let trimmed = reference.trimmed();
     if trimmed.len() != 40 {
         return Some(format!(
             "{PROVER_TOOLS_REF} is not 40 characters: {trimmed:?}"
@@ -108,7 +121,7 @@ fn prover_ref_problem(reference: &str) -> Option<String> {
 
 #[test]
 fn proof_targets_delegate_to_the_pinned_runner() {
-    let makefile = read("Makefile").expect("read the Makefile");
+    let makefile = Makefile(read("Makefile").expect("read the Makefile"));
     assert_eq!(
         proof_target_problem(&makefile),
         None,
@@ -124,8 +137,8 @@ const FORBIDDEN_RECIPE_COMMANDS: [&str; 4] =
 const DELEGATING_TARGETS: [&str; 2] = ["verus", "verus-selftest"];
 
 /// Names the first proof target that runs its own download, if any.
-fn proof_target_problem(makefile: &str) -> Option<String> {
-    let recipes = recipes_for(makefile);
+fn proof_target_problem(makefile: &Makefile) -> Option<String> {
+    let recipes = recipes_for(&makefile.0);
     let download_problem = PROVER_TARGETS
         .iter()
         .find_map(|target| forbidden_command_problem(&recipes, target));
@@ -167,7 +180,7 @@ fn delegation_problem(
 
 #[test]
 fn verus_is_not_part_of_the_fast_local_gate() {
-    let makefile = read("Makefile").expect("read the Makefile");
+    let makefile = Makefile(read("Makefile").expect("read the Makefile"));
     assert_eq!(
         gate_separation_problem(&makefile),
         None,
@@ -176,8 +189,8 @@ fn verus_is_not_part_of_the_fast_local_gate() {
 }
 
 /// Names a proof or client target that `all` would run, if any.
-fn gate_separation_problem(makefile: &str) -> Option<String> {
-    let all_line = makefile.lines().find(|line| line.starts_with("all:"))?;
+fn gate_separation_problem(makefile: &Makefile) -> Option<String> {
+    let all_line = makefile.0.lines().find(|line| line.starts_with("all:"))?;
     for target in [
         "verus",
         "verus-selftest",
