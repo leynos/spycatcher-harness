@@ -111,7 +111,18 @@ impl<'a> Line<'a> {
     fn opens_events(&self) -> bool { self.key == "on:" }
 
     /// Returns whether the line is a sequence entry, and its value if so.
-    fn entry(&self) -> Option<&'a str> { self.trimmed.strip_prefix("- ").map(str::trim) }
+    ///
+    /// A trailing comment — `- 'verus/**' # the proof` — is YAML noise, not
+    /// part of the value, so it is removed before the value is trimmed. Quoted
+    /// values keep their quotes for the caller to unquote.
+    fn entry(&self) -> Option<&'a str> {
+        self.trimmed.strip_prefix("- ").map(|entry| {
+            let value = entry
+                .split_once(" #")
+                .map_or(entry, |(before_comment, _)| before_comment);
+            value.trim()
+        })
+    }
 }
 
 /// Advances the scan by one line, returning any filter entry it starts.

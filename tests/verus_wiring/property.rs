@@ -85,7 +85,9 @@ fn workflow_with(command: &str, pull_request: &[&str], push: &[&str]) -> String 
             "jobs:\n",
             "  verus:\n",
             "    steps:\n",
-            "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n",
+            "      - uses: \
+             leynos/shared-actions/.github/actions/install-prover-tools@\
+             46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
             "      - run: ",
             "{command}\n",
         ),
@@ -154,7 +156,7 @@ proptest! {
         let prefix = leading.map_or_else(String::new, |option| format!("{option} "));
         let flags = format!("{prefix}--proof-file{gap}{PROOF}");
         let makefile = makefile_with(
-            "git+https://github.com/leynos/rust-prover-tools@592558f",
+            "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
             &flags,
             "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
         );
@@ -175,7 +177,7 @@ proptest! {
         };
         let problem = wiring_problem(&Wiring::new(
             makefile_with(
-                "git+https://github.com/leynos/rust-prover-tools@592558f",
+                "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
                 &format!("--proof-file {PROOF}"),
                 "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
             ),
@@ -196,7 +198,7 @@ proptest! {
         let command = format!("make verus {suffix}");
         let problem = wiring_problem(&Wiring::new(
             makefile_with(
-                "git+https://github.com/leynos/rust-prover-tools@592558f",
+                "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
                 &format!("--proof-file {PROOF}"),
                 "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
             ),
@@ -216,7 +218,7 @@ proptest! {
     ])) {
         let problem = wiring_problem(&Wiring::new(
             makefile_with(
-                "git+https://github.com/leynos/rust-prover-tools@592558f",
+                "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
                 &format!("--proof-file {PROOF}"),
                 recipe,
             ),
@@ -249,7 +251,7 @@ proptest! {
         let push = pull.clone();
         let verdict = wiring_problem(&Wiring::new(
             makefile_with(
-                "git+https://github.com/leynos/rust-prover-tools@592558f",
+                "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
                 &format!("--proof-file {PROOF}"),
                 "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
             ),
@@ -267,7 +269,7 @@ proptest! {
         as_prerequisite in any::<bool>(),
     ) {
         let without_all = makefile_with(
-            "git+https://github.com/leynos/rust-prover-tools@592558f",
+            "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
             &format!("--proof-file {PROOF}"),
             "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
         )

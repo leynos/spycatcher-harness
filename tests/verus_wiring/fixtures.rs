@@ -12,6 +12,9 @@ use super::{Makefile, Wiring, gate_problem, wiring_problem};
 #[path = "cases.rs"]
 mod cases;
 
+#[path = "make_cases.rs"]
+mod make_cases;
+
 #[path = "good.rs"]
 mod good;
 
@@ -70,8 +73,105 @@ fn a_continued_value_is_joined(#[case] replacement: &str) {
 #[case::blank_line_between_steps(
     GOOD_WORKFLOW.replace("      - run: make verus\n", "\n      - run: make verus\n")
 )]
+#[case::commented_path_entry(
+    GOOD_WORKFLOW.replacen(
+        "      - 'verus/**'\n",
+        "      - 'verus/**' # the proof tree\n",
+        1
+    )
+)]
+#[case::block_scalar_body_is_not_a_condition(
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        concat!(
+            "      - run: make verus\n",
+            "        env:\n",
+            "          SCRIPT: |\n",
+            "            if: false\n",
+        )
+    )
+)]
+#[case::nested_mapping_is_not_a_condition(
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - run: make verus\n        env:\n          if: false\n"
+    )
+)]
+#[case::run_block_containing_if_false(
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        concat!(
+            "      - run: |\n",
+            "          if: false\n",
+            "          echo ready\n",
+            "      - run: make verus\n",
+        )
+    )
+)]
+#[case::block_scalar_step_before_the_proof(
+    GOOD_WORKFLOW.replace(
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+        concat!(
+            "      - name: Prepare\n",
+            "        run: |\n",
+            "          echo ready\n",
+            "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+        )
+    )
+)]
 fn the_validator_accepts_still_valid_wiring(#[case] workflow: String) {
     let problem = wiring_problem(&Wiring::new(GOOD_MAKEFILE.to_owned(), workflow));
+    assert_eq!(
+        problem, None,
+        "the validator rejected still-valid wiring: {problem:?}"
+    );
+}
+
+/// Makefile forms that are still correctly wired must stay accepted.
+///
+/// A prerequisite-only repeat of a target keeps its recipe, a later
+/// overriding assignment replaces an earlier conditional one, and the CLI may
+/// be spelled directly or with brace-variable syntax.
+#[rstest]
+#[case::prerequisite_only_redefinition(
+    format!("{GOOD_MAKEFILE}\nverus: install-verus\n")
+)]
+#[case::direct_cli_recipe(
+    GOOD_MAKEFILE.replace(
+        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
+        "\t@prover-tools verus run $(VERUS_FLAGS)\n"
+    )
+)]
+#[case::brace_variable_recipe(
+    GOOD_MAKEFILE.replace(
+        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
+        "\t@${PROVER_TOOLS} verus run $(VERUS_FLAGS)\n"
+    )
+)]
+#[case::unquoted_source(
+    GOOD_MAKEFILE.replace(
+        "--from \"$(PROVER_TOOLS_SOURCE)\"",
+        "--from $(PROVER_TOOLS_SOURCE)"
+    )
+)]
+#[case::later_conditional_does_not_override(format!(
+    "{GOOD_MAKEFILE}\nPROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@main\n"
+))]
+#[case::later_override_repairs_an_earlier_conditional(
+    GOOD_MAKEFILE.replace(
+        concat!(
+            "PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@",
+            "592558f7183b554fc749696246984c5d7300d029\n",
+        ),
+        concat!(
+            "PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@main\n",
+            "PROVER_TOOLS_SOURCE := git+https://github.com/leynos/rust-prover-tools@",
+            "592558f7183b554fc749696246984c5d7300d029\n",
+        ),
+    )
+)]
+fn the_validator_accepts_still_valid_makefile(#[case] makefile: String) {
+    let problem = wiring_problem(&Wiring::new(makefile, GOOD_WORKFLOW.to_owned()));
     assert_eq!(
         problem, None,
         "the validator rejected still-valid wiring: {problem:?}"

@@ -4,7 +4,7 @@
 //! cannot stand in for a `run:` command. The path filters that decide whether a
 //! change triggers the workflow live in the path module.
 
-use crate::{paths::Trigger, shell::Command};
+use crate::{paths::Trigger, reader::is_commit_revision, shell::Command};
 
 /// One line of workflow text.
 #[derive(Clone, Copy)]
@@ -48,13 +48,22 @@ impl<'a> Text<'a> {
     /// Returns whether the line opens a block scalar, so later indented lines
     /// are its body and not workflow keys.
     fn opens_block_scalar(self) -> bool {
-        let key = self.key_text();
-        ["run:", "script:"].iter().any(|prefix| {
-            key.strip_prefix(prefix).is_some_and(|rest| {
-                let value = rest.trim();
-                value.starts_with('|') || value.starts_with('>')
-            })
+        self.key_text().split_once(':').is_some_and(|(_, value)| {
+            let trimmed = value.trim();
+            trimmed.starts_with('|') || trimmed.starts_with('>')
         })
+    }
+
+    /// Returns the indent of the mapping key on this line.
+    ///
+    /// On a step's `- ` line the key starts two columns after the hyphen, so a
+    /// block scalar's body must be indented past the key, not past the hyphen.
+    fn key_indent(self) -> usize {
+        if self.starts_step() {
+            self.indent() + 2
+        } else {
+            self.indent()
+        }
     }
 }
 
@@ -139,10 +148,10 @@ impl<'a> Step<'a> {
     /// Returns whether a line continues this step rather than ending it.
     ///
     /// A blank or comment-only line is part of no step and ends none either,
-    /// so a condition after one still belongs to the step above it.
-    fn accepts(&self, line: Text<'a>) -> bool {
-        line.is_inert() || (!line.starts_step() && line.indent() > self.indent)
-    }
+    /// so a condition after one still belongs to the step above it. Any line
+    /// indented deeper than the `- ` line belongs to this step, even one that
+    /// looks like a nested sequence item.
+    fn accepts(&self, line: Text<'a>) -> bool { line.is_inert() || line.indent() > self.indent }
 
     /// Adds a continuation line.
     fn push(&mut self, line: Text<'a>) { self.lines.push(line); }
@@ -150,28 +159,47 @@ impl<'a> Step<'a> {
     /// Returns whether the step's own condition lets it run.
     ///
     /// A step that ignores failure is no evidence either: the proof could fail
-    /// and the run would still be green.
-    fn executes(&self) -> bool { !self.lines.iter().any(|line| stops_the_job(line.key_text())) }
+    /// and the run would still be green. Only the step's direct fields are
+    /// judged, so an `if: false` inside a block-scalar body or a nested mapping
+    /// is data, not a condition.
+    fn executes(&self) -> bool {
+        !self
+            .direct_fields()
+            .iter()
+            .any(|line| stops_the_job(line.key_text()))
+    }
 
-    /// Records the step's `run:` and `uses:` values, skipping block bodies.
+    /// Records the step's `run:` and `uses:` values from its direct fields.
     ///
     /// Only a direct field of the step mapping counts. A value nested under a
     /// sibling key such as `env:` is data the step passes to a command, never a
     /// command itself, so `env: { run: make verus }` is not evidence.
     fn record_into(&self, commands: &mut Vec<String>, uses: &mut Vec<String>) {
+        for line in self.direct_fields() {
+            record_line(line, commands, uses);
+        }
+    }
+
+    /// Returns the step's own mapping lines, without block bodies or nested keys.
+    ///
+    /// A block body runs until the indentation returns to its key, so a line
+    /// deeper than the open scalar is data, not a field. Inert lines are
+    /// skipped, and only the `- ` line's own fields or a key at the step
+    /// mapping's indent count.
+    fn direct_fields(&self) -> Vec<Text<'a>> {
         let mut scalar: Option<usize> = None;
+        let mut fields = Vec::new();
         for line in &self.lines {
-            // A block body runs until the indentation returns to its key, so a
-            // line deeper than the open scalar is data, not a field.
             let is_body = scalar.is_some_and(|open| line.indent() > open);
             if line.is_inert() || is_body {
                 continue;
             }
-            scalar = line.opens_block_scalar().then_some(line.indent());
+            scalar = line.opens_block_scalar().then_some(line.key_indent());
             if self.is_direct_field(*line) {
-                record_line(*line, commands, uses);
+                fields.push(*line);
             }
         }
+        fields
     }
 
     /// Returns whether the line is a direct field of the step mapping.
@@ -179,7 +207,8 @@ impl<'a> Step<'a> {
     /// The step's own keys sit at one indent below its `- ` line, or beside it
     /// on the same physical line. Anything deeper is nested under a key.
     fn is_direct_field(&self, line: Text<'_>) -> bool {
-        line.starts_step() || line.indent() == self.indent + 2
+        let is_inline_field = line.starts_step() && line.indent() == self.indent;
+        is_inline_field || line.indent() == self.indent + 2
     }
 }
 
@@ -248,19 +277,44 @@ impl<'a> Job<'a> {
     fn steps(&self) -> Vec<Step<'a>> {
         let mut steps = Vec::new();
         let mut current: Option<Step<'a>> = None;
+        let mut scalar: Option<usize> = None;
         for raw in &self.lines {
             let line = *raw;
-            match &mut current {
-                Some(held) if held.accepts(line) => held.push(line),
-                held => {
-                    steps.extend(held.take());
-                    current = line.starts_step().then(|| Step::new(line));
-                }
+            // A block scalar's body is data even when it looks like a step
+            // header, so it stays inside the current step rather than starting
+            // one. Inert lines keep their position in a step or scalar.
+            if line.is_inert() || is_scalar_body(line, scalar) {
+                hold(&mut current, line);
+                continue;
             }
+            scalar = line.opens_block_scalar().then_some(line.key_indent());
+            step_into(&mut steps, &mut current, line);
         }
         steps.extend(current);
         steps
     }
+}
+
+/// Returns whether the line lies inside an open block scalar's body.
+fn is_scalar_body(line: Text<'_>, scalar: Option<usize>) -> bool {
+    scalar.is_some_and(|open| line.indent() > open)
+}
+
+/// Appends a line to the open step, if there is one.
+fn hold<'a>(current: &mut Option<Step<'a>>, line: Text<'a>) {
+    if let Some(held) = current.as_mut() {
+        held.push(line);
+    }
+}
+
+/// Adds a line to the current step, or starts a new step with it.
+fn step_into<'a>(steps: &mut Vec<Step<'a>>, current: &mut Option<Step<'a>>, line: Text<'a>) {
+    if current.as_ref().is_some_and(|held| held.accepts(line)) {
+        hold(current, line);
+        return;
+    }
+    steps.extend(current.take());
+    *current = line.starts_step().then(|| Step::new(line));
 }
 
 /// Returns the workflow's jobs, in order.
@@ -329,11 +383,9 @@ impl Workflow {
     /// Returns whether a step runs the pinned prover-install action.
     pub fn installs_the_prover(&self) -> bool {
         const ACTION: &str = "leynos/shared-actions/.github/actions/install-prover-tools@";
-        self.uses.iter().any(|action| {
-            action.strip_prefix(ACTION).is_some_and(|revision| {
-                revision.len() >= 7 && revision.chars().all(|c| c.is_ascii_hexdigit())
-            })
-        })
+        self.uses
+            .iter()
+            .any(|action| action.strip_prefix(ACTION).is_some_and(is_commit_revision))
     }
 
     /// Returns the `paths:` entries of a trigger.

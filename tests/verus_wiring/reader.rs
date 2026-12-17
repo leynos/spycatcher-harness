@@ -24,15 +24,20 @@ struct Rule {
     target: String,
     /// The prerequisites, as words.
     prerequisites: Vec<String>,
-    /// The recipe lines. A later definition of the same target replaces these.
+    /// The recipe lines Make would run.
     recipe: Vec<String>,
+    /// Whether the next recipe line starts a later definition, replacing
+    /// `recipe`; a repeated header with no recipe lines leaves the earlier
+    /// recipe in force.
+    replaces_recipe: bool,
 }
 
 impl Makefile {
     /// Parses Makefile text.
     ///
-    /// A repeated target replaces the earlier recipe, as GNU Make warns and then
-    /// does, and its prerequisites accumulate across definitions.
+    /// Prerequisites accumulate across definitions of the same target. A later
+    /// definition replaces the earlier recipe only when it supplies one, as GNU
+    /// Make warns and then does; a header with prerequisites only keeps it.
     pub fn new(text: String) -> Self {
         let mut rules: Vec<Rule> = Vec::new();
         let mut current: Option<usize> = None;
@@ -74,39 +79,35 @@ impl Makefile {
     /// Backslash continuations are joined, because this repository wraps long
     /// values across lines and the wrapped part is as much evidence as the
     /// first line.
+    ///
+    /// GNU Make lets a later `=` or `:=` override an earlier assignment, while
+    /// `?=` only assigns when the variable is not yet defined. So the last
+    /// overriding assignment wins, and the first `?=` counts only when nothing
+    /// assigned the variable before it.
     pub fn variable(&self, name: &str) -> Option<String> {
-        let mut lines = self.text.lines().skip_while(|line| {
-            !line
-                .strip_prefix(name)
-                .is_some_and(|rest| rest.starts_with([' ', '\t']))
-        });
-        let assigned = lines.next()?.strip_prefix(name)?.trim_start();
-        let mut joined = assigned
-            .strip_prefix("?=")
-            .or_else(|| assigned.strip_prefix(":="))
-            .or_else(|| assigned.strip_prefix('='))?
-            .trim()
-            .to_owned();
-        // A continuation marker must survive into the next iteration, or a
-        // three-line value stops after the second line. GNU Make joins every
-        // continued physical line.
-        while joined.trim_end().ends_with('\\') {
-            let trimmed = joined.trim_end();
-            let without_marker = trimmed.strip_suffix('\\').unwrap_or(trimmed).trim_end();
-            let next = lines.next()?.trim();
-            joined = format!("{without_marker} {next}");
+        let mut lines = self.text.lines();
+        let mut chosen: Option<String> = None;
+        while let Some(line) = lines.next() {
+            let Some((operator, assigned)) = assignment(line, name) else {
+                continue;
+            };
+            let value = read_value(assigned, &mut lines);
+            if operator == Operator::Override || chosen.is_none() {
+                chosen = Some(value);
+            }
         }
-        Some(joined.trim().to_owned())
+        chosen
     }
 
     /// Returns the pinned `rust-prover-tools` revision, if the source names one.
     ///
-    /// A branch or tag is not a revision: only a revision pin can be checked
-    /// against a fixed commit, so anything else is reported as `None`.
+    /// A branch, tag, or shortened hash is not a revision: only a full commit
+    /// pin can be checked against a fixed commit, so anything else is reported
+    /// as `None`.
     pub fn pinned_prover_tools_revision(&self) -> Option<String> {
         let source = self.variable("PROVER_TOOLS_SOURCE")?;
         let revision = source.split_once('@')?.1.trim();
-        Word(revision).is_commit_hash().then(|| revision.to_owned())
+        is_commit_revision(revision).then(|| revision.to_owned())
     }
 
     /// Returns the `--proof-file` argument, if the flags supply one.
@@ -157,15 +158,55 @@ impl Text<'_> {
     fn is_recipe(self) -> bool { self.0.starts_with('\t') }
 }
 
-/// One whitespace-delimited word of a command line.
-#[derive(Clone, Copy)]
-struct Word<'a>(&'a str);
+/// Returns whether the text is a full 40-character hexadecimal commit revision.
+///
+/// A branch, tag, or shortened hash can move or is ambiguous, so it is not a
+/// pin. Every revision this reader accepts must be exactly 40 hex digits, as
+/// GitHub and Git name a commit.
+pub fn is_commit_revision(text: &str) -> bool {
+    text.len() == 40 && text.chars().all(|c| c.is_ascii_hexdigit())
+}
 
-impl Word<'_> {
-    /// Returns whether the word is a full commit hash rather than a name.
-    fn is_commit_hash(self) -> bool {
-        self.0.len() >= 7 && self.0.chars().all(|c| c.is_ascii_hexdigit())
+/// How a Make variable assignment behaves when it appears more than once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operator {
+    /// `?=`, which assigns only while the variable is still undefined.
+    Conditional,
+    /// `:=` or `=`, which replaces any earlier value.
+    Override,
+}
+
+/// Returns whether a line assigns `name`, with its operator and value text.
+fn assignment<'a>(line: &'a str, name: &str) -> Option<(Operator, &'a str)> {
+    let after_name = line.strip_prefix(name)?;
+    if !after_name.starts_with([' ', '\t']) {
+        return None;
     }
+    let text = after_name.trim_start();
+    if let Some(value) = text.strip_prefix("?=") {
+        return Some((Operator::Conditional, value));
+    }
+    text.strip_prefix(":=")
+        .or_else(|| text.strip_prefix('='))
+        .map(|value| (Operator::Override, value))
+}
+
+/// Joins a value's backslash continuations into one string.
+///
+/// A continuation marker must survive into the next iteration, or a three-line
+/// value stops after the second line. GNU Make joins every continued physical
+/// line, so the iterator advances past each one.
+fn read_value<'a>(first: &str, lines: &mut impl Iterator<Item = &'a str>) -> String {
+    let mut joined = first.trim().to_owned();
+    while joined.trim_end().ends_with('\\') {
+        let trimmed = joined.trim_end();
+        let without_marker = trimmed.strip_suffix('\\').unwrap_or(trimmed).trim_end();
+        let Some(next) = lines.next() else {
+            break;
+        };
+        joined = format!("{without_marker} {}", next.trim());
+    }
+    joined.trim().to_owned()
 }
 
 /// What one Makefile line is, as far as rule structure goes.
@@ -186,8 +227,15 @@ enum Line {
 }
 
 /// Appends a recipe line to the rule in scope, if there is one.
+///
+/// A recipe line makes a later definition of the same target replace the
+/// earlier recipe; a header with no recipe lines never does.
 fn append_recipe(rules: &mut [Rule], current: Option<usize>, line: &str) {
     if let Some(rule) = current.and_then(|at| rules.get_mut(at)) {
+        if rule.replaces_recipe {
+            rule.recipe.clear();
+            rule.replaces_recipe = false;
+        }
         rule.recipe.push(line.trim().to_owned());
     }
 }
@@ -215,16 +263,17 @@ impl Text<'_> {
     }
 }
 
-/// Adds a rule definition, replacing an earlier recipe for that target.
+/// Adds a rule definition and reports the index of the target's rule.
 ///
-/// GNU Make warns and then runs only the last recipe, so an earlier definition
-/// is not evidence of what executes.
+/// GNU Make lets prerequisites accumulate across definitions, and a later
+/// definition's recipe replaces the earlier one. The replacement is deferred
+/// until a recipe line arrives, so a prerequisites-only header keeps the
+/// earlier recipe in force, exactly as Make does.
 fn upsert(rules: &mut Vec<Rule>, target: String, prerequisites: Vec<String>) -> usize {
     if let Some(at) = rules.iter().position(|rule| rule.target == target) {
         if let Some(existing) = rules.get_mut(at) {
             existing.prerequisites.extend(prerequisites);
-            // GNU Make replaces the recipe; earlier text does not execute.
-            existing.recipe.clear();
+            existing.replaces_recipe = true;
         }
         return at;
     }
@@ -232,6 +281,7 @@ fn upsert(rules: &mut Vec<Rule>, target: String, prerequisites: Vec<String>) -> 
         target,
         prerequisites,
         recipe: Vec::new(),
+        replaces_recipe: false,
     });
     rules.len().saturating_sub(1)
 }

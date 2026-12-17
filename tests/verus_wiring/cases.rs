@@ -30,66 +30,6 @@ use super::{
     GOOD_WORKFLOW.replace("      - run: make verus\n", "      - name: make verus\n"),
     "never runs `make verus`"
 )]
-#[case::target_not_running_the_proof(
-    GOOD_MAKEFILE.replace(
-        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
-        "\t@echo verus\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "does not run `verus run`"
-)]
-#[case::proof_recipe_printed_by_another_command(
-    // `printf` prints the words without running the verifier, so a check that
-    // only looked for the adjacent `verus run` would accept it.
-    GOOD_MAKEFILE.replace(
-        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
-        "\t@printf verus run $(VERUS_FLAGS)\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "does not run `verus run`"
-)]
-#[case::proof_recipe_is_a_no_op(
-    // `:` succeeds without doing anything, so the proof never runs.
-    GOOD_MAKEFILE.replace(
-        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
-        "\t@: verus run $(VERUS_FLAGS)\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "does not run `verus run`"
-)]
-#[case::proof_recipe_ignores_failure(
-    // Make's `-` prefix ignores the recipe's exit status, so a failed proof
-    // still leaves the target green.
-    GOOD_MAKEFILE.replace(
-        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
-        "\t-@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "does not run `verus run`"
-)]
-#[case::proof_recipe_masks_failure(
-    GOOD_MAKEFILE.replace(
-        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
-        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS) || true\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "does not run `verus run`"
-)]
-#[case::proof_recipe_echoed(
-    GOOD_MAKEFILE.replace(
-        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
-        "\t@echo verus run $(VERUS_FLAGS)\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "does not run `verus run`"
-)]
-#[case::later_rule_overrides_the_proof(
-    // Make warns and then runs only the last recipe, so a reader that keeps
-    // every definition would miss this.
-    format!("{GOOD_MAKEFILE}\nverus:\n\t@echo skipped\n"),
-    GOOD_WORKFLOW.to_owned(),
-    "does not run `verus run`"
-)]
 #[case::pull_request_path_filter_dropped(
     GOOD_MAKEFILE.to_owned(),
     GOOD_WORKFLOW.replacen("      - 'verus/**'\n", "", 1),
@@ -118,53 +58,11 @@ use super::{
     ),
     "`push` path filters omit 'Makefile'"
 )]
-#[case::unpinned_tool(
-    GOOD_MAKEFILE.replace(
-        "PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@592558f\n",
-        ""
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "does not pin a commit revision"
-)]
-#[case::branch_is_not_a_pin(
-    GOOD_MAKEFILE.replace(
-        "PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@592558f\n",
-        "PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@main\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "does not pin a commit revision"
-)]
-#[case::flags_name_no_proof(
-    GOOD_MAKEFILE.replace(
-        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
-        "VERUS_FLAGS ?=\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "passes no --proof-file value"
-)]
-#[case::proof_file_is_not_under_verus(
-    // The trailing comment mentions a `verus/` path, which a substring check
-    // would accept while the argument itself is `Makefile`.
-    GOOD_MAKEFILE.replace(
-        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
-        "VERUS_FLAGS ?= --proof-file Makefile # verus/\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "names no file under verus/"
-)]
-#[case::cli_is_only_echoed(
-    GOOD_MAKEFILE.replace(
-        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
-        "PROVER_TOOLS ?= echo prover-tools\n"
-    ),
-    GOOD_WORKFLOW.to_owned(),
-    "never invokes the prover-tools CLI"
-)]
 #[case::prover_not_installed(
     GOOD_MAKEFILE.to_owned(),
     GOOD_WORKFLOW.replace(
-        "leynos/shared-actions/.github/actions/install-prover-tools@46fdc68",
-        "org/some-action@46fdc68"
+        "leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f",
+        "org/some-action@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f"
     ),
     "installs no pinned prover"
 )]
@@ -203,8 +101,8 @@ use super::{
 #[case::disabled_installer_step(
     GOOD_MAKEFILE.to_owned(),
     GOOD_WORKFLOW.replace(
-        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n",
-        "      - if: false\n        uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n"
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+        "      - if: false\n        uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n"
     ),
     "installs no pinned prover"
 )]
@@ -225,7 +123,7 @@ use super::{
 #[case::installer_action_on_a_branch(
     GOOD_MAKEFILE.to_owned(),
     GOOD_WORKFLOW.replace(
-        "install-prover-tools@46fdc68",
+        "install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f",
         "install-prover-tools@main"
     ),
     "installs no pinned prover"
@@ -243,8 +141,8 @@ use super::{
 #[case::condition_after_the_installer(
     GOOD_MAKEFILE.to_owned(),
     GOOD_WORKFLOW.replace(
-        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n",
-        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n        if: false\n"
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n        if: false\n"
     ),
     "installs no pinned prover"
 )]
@@ -363,19 +261,120 @@ use super::{
     ),
     "never runs `make verus`"
 )]
+#[case::proof_step_inside_a_scalar_body(
+    // A shell body that prints a step header must not be parsed as a step, and
+    // the scalar's own step still executes but runs no `make verus`.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        concat!(
+            "      - run: |\n",
+            "          cat <<'EOF'\n",
+            "          - run: make verus\n",
+            "          EOF\n",
+        ),
+    ),
+    "never runs `make verus`"
+)]
+#[case::installer_step_inside_a_scalar_body(
+    // A scalar body naming the pinned installer action is printed text, not a
+    // step, so the installed-prover evidence is absent.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+        concat!(
+            "      - run: |\n",
+            "          cat <<'EOF'\n",
+            "          - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+            "          EOF\n",
+        ),
+    ),
+    "installs no pinned prover"
+)]
+#[case::negative_ancestor_tools_filter(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  push:",
+        "      - '.github/workflows/proofs.yml'\n      - '!tools/**'\n  push:"
+    ),
+    "path filters exclude 'tools/verus/**'"
+)]
+#[case::negative_ancestor_github_filter(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  push:",
+        "      - '.github/workflows/proofs.yml'\n      - '!.github/**'\n  push:"
+    ),
+    "path filters exclude '.github/workflows/proofs.yml'"
+)]
+#[case::negative_everything_filter(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  push:",
+        "      - '.github/workflows/proofs.yml'\n      - '!**'\n  push:"
+    ),
+    "path filters exclude 'verus/**'"
+)]
+#[case::negative_glob_segment_filter(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  push:",
+        "      - '.github/workflows/proofs.yml'\n      - '!tools/verus*'\n  push:"
+    ),
+    "path filters exclude 'tools/verus/**'"
+)]
+#[case::shortened_installer_pin(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f",
+        "install-prover-tools@46fdc68"
+    ),
+    "installs no pinned prover"
+)]
+#[case::overlong_installer_pin(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f",
+        "install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f0"
+    ),
+    "installs no pinned prover"
+)]
+#[case::non_hex_installer_pin(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f",
+        "install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705g"
+    ),
+    "installs no pinned prover"
+)]
 #[case::installer_inside_a_block_scalar(
     // An embedded `uses:` in a scalar body is printed, not executed. The real
     // installer step is replaced by a block scalar that names the action, so
     // the proof step stays valid and only the installer evidence is removed.
     GOOD_MAKEFILE.to_owned(),
     GOOD_WORKFLOW.replace(
-        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68\n",
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
         concat!(
             "      - run: |\n",
-            "          print('uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc68')\n",
+            "          print('uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f')\n",
         ),
     ),
     "installs no pinned prover"
+)]
+#[case::proof_run_in_a_nested_sequence(
+    // A `- run:` item nested under another step's mapping is that step's data,
+    // not a top-level step that runs the proof.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        concat!(
+            "      - run: echo ready\n",
+            "        with:\n",
+            "          args:\n",
+            "            - run: make verus\n",
+        ),
+    ),
+    "never runs `make verus`"
 )]
 fn the_validator_rejects_neutered_wiring(
     #[case] makefile: String,

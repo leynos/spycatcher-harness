@@ -964,8 +964,8 @@ wiring between a merged change and an unrun proof. It parses the real
 `Makefile` and `.github/workflows/proofs.yml` through the readers under
 `tests/verus_wiring/` and checks that the proof runs and re-runs:
 
-- `PROVER_TOOLS_SOURCE` pins a full commit revision, not a branch, tag, or
-  shortened name.
+- `PROVER_TOOLS_SOURCE` pins a full 40-character commit revision, not a
+  branch, tag, or shortened name.
 - `VERUS_FLAGS` passes a `--proof-file` value under `verus/`.
 - The `verus` target's recipe, as Make would run it, invokes `verus run`
   through the `prover-tools` CLI, rather than printing the call or running a
@@ -980,6 +980,12 @@ The same validator runs over fixed fixtures and generated property cases, so a
 fixture and the real check share one definition of "wired". The test does not
 assert the pinned literals themselves: a bump must stay possible without a test
 edit, which is why a reformat or a version change does not break it.
+
+`make test` also drives the real `make verus` and `make install-verus` targets
+with a stand-in `prover-tools` executable passed through `PROVER_TOOLS`, so the
+recipe's arguments and exit status are checked without downloading Verus. The
+`Proofs` workflow step is the same `make verus` call; to check it manually,
+dispatch the `Proofs` workflow and confirm its `Verus` job succeeds.
 
 `make verus` is deliberately outside `make all`, `make test`, `make lint`, and
 the pull-request build gate. `.github/workflows/proofs.yml` runs it on a change

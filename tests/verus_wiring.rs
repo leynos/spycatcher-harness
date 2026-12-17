@@ -21,6 +21,8 @@ use std::{error::Error, path::Path};
 
 use cap_std::{ambient_authority, fs::Dir};
 
+#[path = "verus_wiring/filters.rs"]
+mod filters;
 #[path = "verus_wiring/fixtures.rs"]
 mod fixtures;
 #[path = "verus_wiring/paths.rs"]
@@ -33,9 +35,12 @@ mod reader;
 mod recipe;
 #[path = "verus_wiring/shell.rs"]
 mod shell;
+#[path = "verus_wiring/targets.rs"]
+mod targets;
 #[path = "verus_wiring/workflow.rs"]
 mod workflow;
 
+use filters::{covers, excludes};
 use paths::Trigger;
 use reader::Makefile;
 use recipe::runs_prover;
@@ -90,8 +95,7 @@ impl Wiring {
 /// naming the defect.
 type Verdict = Result<(), String>;
 
-/// The failure message for a property that simply did not hold.
-/// Requires the tool source to name a full commit revision.
+/// Requires the tool source to name a full 40-character commit revision.
 fn tool_is_pinned(wiring: &Wiring) -> Verdict {
     match wiring.makefile.pinned_prover_tools_revision() {
         Some(_) => Ok(()),
@@ -146,40 +150,6 @@ fn workflow_installs_the_prover(wiring: &Wiring) -> Verdict {
     } else {
         Err("the Proofs workflow installs no pinned prover".to_owned())
     }
-}
-
-/// Returns a workflow path pattern without its surrounding quotes.
-fn unquote(pattern: &str) -> &str { pattern.trim_matches('\'') }
-
-/// Returns whether a filter pattern covers some part of a watched path.
-///
-/// A trigger runs when any changed file matches, so a positive pattern that
-/// names a watched path or a directory inside it keeps that path covered. The
-/// `**` suffix is what this repository's patterns use, and it matches a path and
-/// everything below it, which is why `'verus/**'` covers `verus/smoke/main.rs`.
-fn covers(filter: &str, wanted: &str) -> bool {
-    let target = unquote(wanted).trim_end_matches("/**");
-    let entry = unquote(filter);
-    entry == unquote(wanted) || entry.trim_end_matches("/**") == target
-}
-
-/// Returns whether a filter pattern excludes some part of a watched path.
-///
-/// GitHub evaluates the list in order and a later `!pattern` removes what an
-/// earlier positive matched, so excluding `verus/smoke/**` stops a change to
-/// the proof from re-running it even though `'verus/**'` is still listed.
-///
-/// The negative must reach the watched prefix on a path boundary. A sibling
-/// such as `!verus-archive/**` shares the leading characters but names a
-/// different directory, so it excludes nothing under `verus/`.
-fn excludes(filter: &str, wanted: &str) -> bool {
-    let target = unquote(wanted).trim_end_matches("/**");
-    unquote(filter).strip_prefix('!').is_some_and(|negative| {
-        negative == target
-            || negative
-                .strip_prefix(target)
-                .is_some_and(|rest| rest.starts_with('/'))
-    })
 }
 
 /// Requires a trigger's filters to be present and to cover every watched path.
