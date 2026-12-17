@@ -197,14 +197,27 @@ fn push_length_unless_last(ends: &mut Vec<usize>, length: usize) {
 /// frame_violation(b"a\n\n", &[])     == Some("frames_terminated")
 /// ```
 pub(crate) fn frame_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str> {
-    ordered_violation(transcript, ends)
-        .or_else(|| terminated_violation(transcript, ends))
-        .or_else(|| sound_violation(transcript, ends))
-        .or_else(|| gap_free_violation(transcript, ends))
+    let framing = Framing { transcript, ends };
+    ordered_violation(framing)
+        .or_else(|| terminated_violation(framing))
+        .or_else(|| sound_violation(framing))
+        .or_else(|| gap_free_violation(framing))
+}
+
+/// A transcript paired with the frame ends under test.
+///
+/// Grouping the two keeps each postcondition check to one argument and stops a
+/// transcript being checked against another transcript's ends.
+#[derive(Clone, Copy)]
+struct Framing<'a> {
+    /// The recorded bytes.
+    transcript: &'a [u8],
+    /// The frame ends being checked.
+    ends: &'a [usize],
 }
 
 /// Checks `frames_ordered`: ends strictly increase and stay within the length.
-fn ordered_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str> {
+fn ordered_violation(Framing { transcript, ends }: Framing<'_>) -> Option<&'static str> {
     let length = transcript.len();
     let mut previous = 0;
     for end in ends {
@@ -218,7 +231,7 @@ fn ordered_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str> 
 
 /// Checks `frames_terminated`: emptiness agrees with the input, and a
 /// non-empty input's last end is its length.
-fn terminated_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str> {
+fn terminated_violation(Framing { transcript, ends }: Framing<'_>) -> Option<&'static str> {
     let length = transcript.len();
     if (length == 0) != ends.is_empty() {
         return Some(PREDICATE_TERMINATED);
@@ -230,7 +243,7 @@ fn terminated_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static st
 }
 
 /// Checks `frames_sound`: every end but the last is a dispatch end.
-fn sound_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str> {
+fn sound_violation(Framing { transcript, ends }: Framing<'_>) -> Option<&'static str> {
     let non_final = ends.len().saturating_sub(1);
     for end in ends.iter().take(non_final) {
         if !is_dispatch_end(transcript, Position(*end)) {
@@ -241,7 +254,7 @@ fn sound_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str> {
 }
 
 /// Checks `frames_gap_free`: no dispatch end lies strictly inside a frame.
-fn gap_free_violation(transcript: &[u8], ends: &[usize]) -> Option<&'static str> {
+fn gap_free_violation(Framing { transcript, ends }: Framing<'_>) -> Option<&'static str> {
     let mut previous = 0;
     for end in ends {
         for position in (previous + 1)..*end {
