@@ -21,6 +21,8 @@ use tokio::{
     time::{Duration, timeout},
 };
 
+#[path = "sse_client_compat/http_request.rs"]
+mod http_request;
 #[path = "sse_client_compat/support.rs"]
 mod support;
 
@@ -106,7 +108,7 @@ async fn raw_replay_writes_one_chunk_per_frame_past_the_eager_limit() -> TestRes
     // The generated large fixture exercises the same wire path at a size the
     // parsed-mode eager body would otherwise take, proving raw mode still
     // frames per dispatch rather than buffering.
-    let fixture = Fixture::large();
+    let fixture = http_request::large_fixture();
     let cassette = record_fixture(&fixture).await?;
 
     let harness = start_replay_harness(&cassette, StreamReplayMode::RawTranscript).await?;
@@ -138,7 +140,7 @@ async fn record_fixture(fixture: &Fixture) -> Result<support::RecordedCassette, 
         start_stub_upstream(fixture.transcript.clone()).await?;
     let cassette = new_recorded_cassette()?;
     let record_harness = start_record_harness(upstream_addr, &cassette).await?;
-    let _ = support::replay_body(record_harness.addr).await?;
+    let _ = http_request::replay_body(record_harness.addr).await?;
     record_harness.shutdown().await?;
     upstream_shutdown
         .send(())

@@ -17,7 +17,6 @@ use std::{
     error::Error,
     net::SocketAddr,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use axum::{
@@ -35,7 +34,7 @@ use spycatcher_harness::{
     config::{ListenAddr, Mode, StreamReplayMode, UpstreamConfig, UpstreamKind},
     start_harness,
 };
-use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+use tokio::{net::TcpListener, sync::oneshot};
 use url::Url;
 
 /// A named transcript fixture read from disk, or generated for the large case.
@@ -55,15 +54,6 @@ impl Fixture {
         let path = fixture_dir().join(format!("{name}.sse"));
         let transcript = std::fs::read(&path)?;
         Ok(Self { transcript })
-    }
-
-    /// Builds the generated large fixture, which exceeds the eager body limit.
-    pub(crate) fn large() -> Self {
-        let mut transcript = Vec::with_capacity(70 * 1024);
-        for index in 0..1_500 {
-            transcript.extend_from_slice(format!("data: {{\"index\":{index}}}\n\n").as_bytes());
-        }
-        Self { transcript }
     }
 }
 
@@ -208,28 +198,3 @@ pub(crate) fn new_recorded_cassette() -> Result<RecordedCassette, Box<dyn Error>
         cassette_name: format!("cassette_{}", uuid::Uuid::new_v4()),
     })
 }
-
-/// Posts one streaming request to `addr` and returns the whole body.
-///
-/// # Errors
-///
-/// Returns an error when the request fails.
-pub(crate) async fn replay_body(addr: SocketAddr) -> Result<Vec<u8>, Box<dyn Error>> {
-    let client = reqwest::Client::builder().build()?;
-    let response = client
-        .post(format!("http://{addr}/v1/chat/completions"))
-        .header("content-type", "application/json")
-        .header("accept", "text/event-stream")
-        .body(STREAMING_REQUEST.to_vec())
-        .send()
-        .await?;
-    let body = timeout(CLIENT_READ_TIMEOUT, response.error_for_status()?.bytes()).await??;
-    Ok(body.to_vec())
-}
-
-/// Upper bound for one client read, so a stalled body fails the test.
-const CLIENT_READ_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The chat-completions request body every case sends.
-const STREAMING_REQUEST: &[u8] =
-    br#"{"model":"test","stream":true,"messages":[{"role":"user","content":"hi"}]}"#;

@@ -24,11 +24,13 @@ use std::{error::Error, net::SocketAddr, time::Duration};
 use axum::body::Bytes;
 use eventsource_stream::{Event as ClientEvent, Eventsource};
 use futures_util::StreamExt;
+use http_request::replay_body;
 use rstest::rstest;
 use spycatcher_harness::config::StreamReplayMode;
-use support::replay_body;
 use tokio::time::timeout;
 
+#[path = "sse_client_compat/http_request.rs"]
+mod http_request;
 #[path = "sse_client_compat/support.rs"]
 mod support;
 
@@ -151,7 +153,7 @@ async fn raw_transcript_mode_reproduces_an_event_field_that_parsed_mode_loses() 
 #[rstest]
 #[tokio::test]
 async fn raw_replay_transparency_holds_for_a_transcript_past_the_eager_limit() -> TestResult {
-    let fixture = Fixture::large();
+    let fixture = http_request::large_fixture();
     let (upstream_addr, upstream_shutdown) =
         start_stub_upstream(fixture.transcript.clone()).await?;
     let cassette = new_recorded_cassette()?;

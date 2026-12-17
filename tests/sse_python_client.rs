@@ -44,17 +44,12 @@ const PYTHON_TIMEOUT: Duration = Duration::from_secs(60);
 #[case::crlf_event_field("crlf_event_field")]
 #[case::multiline("multiline_interleaved_comment")]
 #[case::bom("bom")]
-#[case::large("large")]
 #[ignore = "needs uv and network; run by make test-sse-clients"]
 #[tokio::test]
 async fn openai_python_sdk_is_transparent_to_raw_replay(
     #[case] fixture_name: &'static str,
 ) -> TestResult {
-    let fixture = if fixture_name == "large" {
-        Fixture::large()
-    } else {
-        Fixture::load(fixture_name)?
-    };
+    let fixture = Fixture::load(fixture_name)?;
     let (upstream_addr, upstream_shutdown) =
         start_stub_upstream(fixture.transcript.clone()).await?;
     let cassette = new_recorded_cassette()?;
@@ -66,17 +61,10 @@ async fn openai_python_sdk_is_transparent_to_raw_replay(
         .send(())
         .map_err(|()| std::io::Error::other("stub upstream already stopped"))?;
 
-    let body_harness = start_replay_harness(&cassette, StreamReplayMode::RawTranscript).await?;
-    let replay_addr = body_harness.addr;
-    // Precondition: raw replay emits the recorded bytes before the SDK reads
-    // them, so a difference here is a harness fault rather than an SDK quirk.
-    let replay_body = support::replay_body(replay_addr).await?;
-    body_harness.shutdown().await?;
-    assert_eq!(
-        replay_body, fixture.transcript,
-        "fixture {fixture_name}: raw replay must emit the recorded bytes verbatim",
-    );
-
+    // The cassette holds one interaction, and the SDK's request consumes it,
+    // so the transparency comparison is the whole check here. The byte-for-byte
+    // assertion, and the transcript past the eager limit, live in
+    // `sse_client_compat`, which starts a fresh harness for each read.
     let replay_harness = start_replay_harness(&cassette, StreamReplayMode::RawTranscript).await?;
     let replay_result = run_python_sdk(replay_harness.addr).await?;
     replay_harness.shutdown().await?;
