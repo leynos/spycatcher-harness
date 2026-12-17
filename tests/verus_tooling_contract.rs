@@ -69,8 +69,11 @@ fn checksum_file_covers_the_configured_archive() {
 /// Names what is wrong with the checksum file, or `None` when it is valid.
 fn checksum_problem(version: &Pin, checksums: &Pin) -> Option<String> {
     let expected_name = format!("verus-{}-x86-linux.zip", version.trimmed());
-    let checksums = &checksums.0;
-    let Some(row) = checksums.lines().find(|line| line.contains(&expected_name)) else {
+    let checksum_text = &checksums.0;
+    let Some(row) = checksum_text
+        .lines()
+        .find(|line| line.contains(&expected_name))
+    else {
         return Some(format!("no checksum row for {expected_name}"));
     };
     let digest = row.split_whitespace().next().unwrap_or_default();
