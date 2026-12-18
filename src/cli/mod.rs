@@ -32,7 +32,7 @@ mod localize_cmd;
 pub mod localizer;
 mod source_loader;
 
-use cli_args::{LocalizationArgs, RecordUpstreamArgs};
+use cli_args::{LocalizationArgs, RecordUpstreamArgs, StreamModeArg};
 use cli_help::CLI_MERGE_HELP;
 use config_build::{to_record_config, to_replay_config, to_verify_config};
 use env_conflicts::validate_environment_conflicts;
@@ -321,6 +321,13 @@ struct ReplayArgs {
     /// Fallback locale for localized application messages.
     #[arg(long)]
     fallback_locale: Option<String>,
+    /// Stream replay mode: `parsed_events` (default) or `raw_transcript`.
+    ///
+    /// Deliberately carries no clap default: a default would supply a value on
+    /// every invocation and the command-line layer would always win, hiding the
+    /// configuration file and environment settings.
+    #[arg(long, value_enum)]
+    stream_mode: Option<StreamModeArg>,
     /// Localization fields supplied by layered configuration.
     #[serde(default)]
     #[arg(skip)]

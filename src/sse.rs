@@ -15,6 +15,11 @@ use crate::cassette::StreamEvent;
 pub(crate) struct SseParser {
     /// Incomplete bytes retained across upstream chunks.
     buffer: Vec<u8>,
+    /// Offset into `buffer` before which no line terminator has been found.
+    ///
+    /// Resuming the scan here keeps a single long line split across many
+    /// chunks to one pass over its bytes instead of one pass per chunk.
+    scanned: usize,
     /// Data fields awaiting a blank-line event dispatch.
     data_lines: Vec<String>,
 }
@@ -58,6 +63,7 @@ impl SseParser {
         let mut events = Vec::new();
         if self.buffer.as_slice() == *b"\r" {
             self.buffer.clear();
+            self.scanned = 0;
             self.dispatch_event(&mut events);
         }
         if self.buffer.is_empty() && self.data_lines.is_empty() {
@@ -71,12 +77,14 @@ impl SseParser {
     /// For example, buffering `b"data:x\nnext"` returns `Ok(Some("data:x".to_owned()))`
     /// and retains `b"next"` for a later chunk.
     fn pop_line(&mut self) -> Result<Option<String>, SseParseError> {
-        let Some((line_end, drain_to)) = line_bounds(&self.buffer) else {
+        let Some((line_end, drain_to)) = line_bounds(&self.buffer, &mut self.scanned) else {
             return Ok(None);
         };
         let line_bytes = self.buffer.get(..line_end).unwrap_or_default();
         let line = std::str::from_utf8(line_bytes)?.to_owned();
         self.buffer.drain(..drain_to);
+        // The next line starts at the front of the remaining buffer.
+        self.scanned = 0;
         Ok(Some(line))
     }
 
@@ -127,14 +135,19 @@ fn field_value<'a>(line: &'a str, expected_field: &str) -> Option<&'a str> {
 /// `strip_optional_space("  value")` returns `" value"`, retaining the second space.
 fn strip_optional_space(value: &str) -> &str { value.strip_prefix(' ').unwrap_or(value) }
 
-/// Locates a complete line and its terminator, deferring a trailing CR.
+/// Locates a complete line and its terminator, resuming from `scanned`.
 ///
 /// The first offset excludes the terminator; the second is the number of bytes
-/// consumed including it. For example, `line_bounds(b"data:x\r\n")` returns
-/// `Some((6, 8))`, while `line_bounds(b"data:x\r")` returns `None` until the next
-/// chunk establishes whether the trailing CR starts a CRLF terminator.
-fn line_bounds(buffer: &[u8]) -> Option<(usize, usize)> {
-    let mut index = 0;
+/// consumed including it. If no complete line is present, `scanned` is left at
+/// the resume offset: the start of a trailing CR, which the next chunk may
+/// complete as CRLF, or the end of the buffer.
+///
+/// For example, with `scanned == 0`, `line_bounds(b"data:x\r\n", &mut scanned)`
+/// returns `Some((6, 8))`, while `line_bounds(b"data:x\r", &mut scanned)`
+/// returns `None` and leaves `scanned == 6` until the next chunk establishes
+/// whether the trailing CR starts a CRLF terminator.
+fn line_bounds(buffer: &[u8], scanned: &mut usize) -> Option<(usize, usize)> {
+    let mut index = *scanned;
     while let Some(byte) = buffer.get(index) {
         match *byte {
             b'\n' => return Some((index, index + 1)),
@@ -143,233 +156,21 @@ fn line_bounds(buffer: &[u8]) -> Option<(usize, usize)> {
                 return match buffer.get(next) {
                     Some(&b'\n') => Some((index, index + 2)),
                     Some(_) => Some((index, index + 1)),
-                    // A trailing CR may be the first half of CRLF split across chunks.
-                    None => None,
+                    // A trailing CR may be the first half of CRLF split across chunks;
+                    // keep it as the resume point so the next feed re-examines it.
+                    None => {
+                        *scanned = index;
+                        None
+                    }
                 };
             }
             _ => index += 1,
         }
     }
+    *scanned = index;
     None
 }
 
 #[cfg(test)]
-mod tests {
-    //! Unit tests for incremental SSE parsing.
-
-    use proptest::prelude::*;
-    use rstest::rstest;
-    use serde_json::json;
-
-    use super::*;
-
-    #[rstest]
-    #[case::single_json(
-        b"data: {\"id\":\"chunk\"}\n\n".as_slice(),
-        vec![StreamEvent::Data {
-            raw: "{\"id\":\"chunk\"}".to_owned(),
-            parsed_json: Some(json!({"id": "chunk"})),
-        }],
-    )]
-    #[case::multiple_data_lines(
-        b"data: hello\ndata: world\n\n".as_slice(),
-        vec![StreamEvent::Data {
-            raw: "hello\nworld".to_owned(),
-            parsed_json: None,
-        }],
-    )]
-    #[case::comment_only(
-        b": OPENROUTER PROCESSING\n\n".as_slice(),
-        vec![StreamEvent::Comment {
-            text: "OPENROUTER PROCESSING".to_owned(),
-        }],
-    )]
-    #[case::done_marker(
-        b"data: [DONE]\n\n".as_slice(),
-        vec![StreamEvent::Data {
-            raw: "[DONE]".to_owned(),
-            parsed_json: None,
-        }],
-    )]
-    #[case::usage_chunk(
-        concat!(
-            "data: {\"choices\":[],",
-            "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n",
-        )
-        .as_bytes(),
-        vec![StreamEvent::Data {
-            raw: concat!(
-                "{\"choices\":[],",
-                "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}",
-            )
-            .to_owned(),
-            parsed_json: Some(json!({
-                "choices": [],
-                "usage": {
-                    "prompt_tokens": 1,
-                    "completion_tokens": 1,
-                    "total_tokens": 2,
-                },
-            })),
-        }],
-    )]
-    fn parser_handles_common_events(#[case] transcript: &[u8], #[case] expected: Vec<StreamEvent>) {
-        let mut parser = SseParser::default();
-
-        let mut events = parser.feed(transcript).expect("transcript should parse");
-        events.extend(parser.finish().expect("transcript should be complete"));
-        assert_eq!(events, expected);
-    }
-
-    #[rstest]
-    #[case(b"data: one\n\n")]
-    #[case(b"data: one\r\n\r\n")]
-    #[case(b"data: one\r\r")]
-    fn parser_handles_line_endings(#[case] transcript: &[u8]) {
-        let mut parser = SseParser::default();
-
-        let mut events = parser.feed(transcript).expect("line ending should parse");
-        events.extend(parser.finish().expect("transcript should be complete"));
-        assert_eq!(
-            events,
-            vec![StreamEvent::Data {
-                raw: "one".to_owned(),
-                parsed_json: None,
-            }],
-        );
-    }
-
-    #[rstest]
-    fn parser_defers_trailing_cr_until_next_chunk() {
-        let mut parser = SseParser::default();
-
-        let first = parser
-            .feed(b"data: {\"id\":\"chunk\"}\r")
-            .expect("first fragment should wait for CRLF completion");
-        assert_eq!(first, Vec::<StreamEvent>::new());
-
-        let second = parser
-            .feed(b"\n\n")
-            .expect("second fragment should complete the event");
-        let mut events = first;
-        events.extend(second);
-        events.extend(parser.finish().expect("transcript should be complete"));
-
-        assert_eq!(
-            events,
-            vec![StreamEvent::Data {
-                raw: "{\"id\":\"chunk\"}".to_owned(),
-                parsed_json: Some(json!({"id": "chunk"})),
-            }],
-        );
-    }
-
-    #[rstest]
-    #[case::lf(
-        b": OPENROUTER PROCESSING\n\ndata: {\"id\":\"chunk\"}\n\ndata: [DONE]\n\n".as_slice()
-    )]
-    #[case::crlf(
-        b": OPENROUTER PROCESSING\r\n\r\ndata: {\"id\":\"chunk\"}\r\n\r\ndata: [DONE]\r\n\r\n".as_slice()
-    )]
-    fn parser_handles_frames_split_across_every_boundary(#[case] transcript: &[u8]) {
-        let expected = parse_all(transcript).expect("baseline parse should succeed");
-        for split in 0..=transcript.len() {
-            let mut parser = SseParser::default();
-            let first = transcript.get(..split).expect("split is in bounds");
-            let second = transcript.get(split..).expect("split is in bounds");
-            let mut events = parser.feed(first).expect("first fragment should parse");
-            events.extend(parser.feed(second).expect("second fragment should parse"));
-            events.extend(parser.finish().expect("split transcript should complete"));
-            assert_eq!(events, expected, "split at byte {split}");
-        }
-    }
-
-    #[rstest]
-    fn parser_reports_malformed_utf8_without_panicking() {
-        let mut parser = SseParser::default();
-
-        let error = parser
-            .feed(b"data: \xff\n\n")
-            .expect_err("invalid UTF-8 should be rejected");
-
-        assert!(matches!(error, SseParseError::InvalidUtf8(_)));
-    }
-
-    #[rstest]
-    fn parser_reports_incomplete_final_event() {
-        let mut parser = SseParser::default();
-
-        let events = parser
-            .feed(b"data: unfinished")
-            .expect("pending line has not completed yet");
-
-        assert_eq!(events, Vec::<StreamEvent>::new());
-        assert!(matches!(
-            parser.finish(),
-            Err(SseParseError::IncompleteEvent)
-        ));
-    }
-
-    #[rstest]
-    fn parser_ignores_unknown_fields() {
-        let mut parser = SseParser::default();
-
-        let events = parser
-            .feed(b"event: message\nid: 1\ndata: kept\n\n")
-            .expect("unknown fields should be ignored");
-
-        assert_eq!(
-            events,
-            vec![StreamEvent::Data {
-                raw: "kept".to_owned(),
-                parsed_json: None,
-            }],
-        );
-    }
-
-    proptest! {
-        #[test]
-        fn fragmented_valid_transcripts_match_unfragmented(
-            chunks in proptest::collection::vec("[a-z]{0,16}", 0..10),
-            split_points in proptest::collection::vec(0usize..200, 0..20),
-        ) {
-            let transcript = build_transcript(chunks);
-            let expected = parse_all(&transcript)?;
-
-            let mut parser = SseParser::default();
-            let mut events = Vec::new();
-            let mut cursor = 0;
-            for requested_split in split_points {
-                let split = requested_split.min(transcript.len());
-                if split < cursor {
-                    continue;
-                }
-                let fragment = transcript.get(cursor..split).unwrap_or_default();
-                events.extend(parser.feed(fragment)?);
-                cursor = split;
-            }
-            let remainder = transcript.get(cursor..).unwrap_or_default();
-            events.extend(parser.feed(remainder)?);
-            events.extend(parser.finish()?);
-
-            prop_assert_eq!(events, expected);
-        }
-    }
-
-    fn parse_all(transcript: &[u8]) -> Result<Vec<StreamEvent>, SseParseError> {
-        let mut parser = SseParser::default();
-        let mut events = parser.feed(transcript)?;
-        events.extend(parser.finish()?);
-        Ok(events)
-    }
-
-    fn build_transcript(chunks: Vec<String>) -> Vec<u8> {
-        let mut transcript = String::new();
-        for chunk in chunks {
-            transcript.push_str("data: ");
-            transcript.push_str(&chunk);
-            transcript.push_str("\n\n");
-        }
-        transcript.into_bytes()
-    }
-}
+#[path = "sse_tests.rs"]
+mod tests;

@@ -9,13 +9,13 @@ use proptest::prelude::*;
 use super::{
     EAGER_STREAM_LIMIT_BYTES,
     StreamEvent,
-    StreamMetricRecorder,
     build_stream_body,
     data,
     labels,
     serialize_event,
     stream_event_with_newlines,
 };
+use crate::server::test_metrics::StreamMetricRecorder;
 
 /// Generates varied comment/data sequences on both sides of a padding event.
 /// For example, a prefix comment and trailing multiline data exercise both SSE

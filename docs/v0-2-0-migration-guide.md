@@ -138,14 +138,29 @@ before relying on translated text. The
 [user's guide](users-guide.md#localized-cli-help-version-and-parse-errors)
 describes the operator-facing behaviour.
 
+## 4. Replay stream mode
+
+Replay accepts a new `stream_mode` setting, selectable from the configuration
+file, the environment, and `--stream-mode`. The default remains
+`parsed_events`, which re-serializes the recorded events exactly as earlier
+releases did, so no action is required. Select `raw_transcript` only when a
+suite must observe the recorded upstream bytes verbatim; in that mode the
+cassette's `raw_transcript` field is authoritative, and replay warns at
+start-up when it disagrees with `events`. The
+[user's guide](users-guide.md#stream-replay-modes) documents the mode, its
+precedence, and the `501` response for a recording with events but no
+transcript.
+
 ## What does not need to change
 
-CLI flags, subcommand names, and cassette formats are unchanged. Generated
-output is unchanged except for localized CLI help and parse-error text;
-localization is covered in [Localization behaviour](#3-localization-behaviour).
-Layer precedence remains CLI over environment over configuration files over
-defaults, and `extends` chains of 64 or fewer files still merge ancestor
-values. The OrthoConfig facade's default features are unchanged.
+Existing CLI flags, subcommand names, and cassette formats are unchanged.
+Generated output is unchanged except for localized CLI help and parse-error
+text, and replay's default `parsed_events` output is byte-identical;
+localization is covered in [Localization behaviour](#3-localization-behaviour)
+and the new stream mode in [Replay stream mode](#4-replay-stream-mode). Layer
+precedence remains CLI over environment over configuration files over defaults,
+and `extends` chains of 64 or fewer files still merge ancestor values. The
+OrthoConfig facade's default features are unchanged.
 
 ## Migration checklist
 

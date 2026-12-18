@@ -23,6 +23,7 @@ pub(crate) struct ReplayWorld {
     pub(crate) replay_harness: Slot<RunningHarness>,
     pub(crate) record_response: Slot<ClientResponse>,
     pub(crate) replay_response: Slot<ClientResponse>,
+    pub(crate) replay_response_after_rejection: Slot<ClientResponse>,
     pub(crate) upstream: Slot<StubUpstream>,
     pub(crate) canonical_expected: Slot<Vec<StreamEvent>>,
     pub(crate) canonical_observed: Slot<Vec<StreamEvent>>,

@@ -1,6 +1,10 @@
-target/
-**/*.rs.bk
-.memdb/
+/target
+/.verus
+/.uv-cache
+/.uv-tools
+# Scratch tree used by the Verus mutation gate.
+/target/verus-mutation
+# The spelling gate caches its fetched base dictionary here.
 .typos-oxendict-base.json
 .typos-oxendict-base.toml
 .uv-cache/

@@ -14,6 +14,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::{
     cassette::{MatchOutcome, MismatchDiagnostic, RecordedResponse, ReplayMatchEngine},
+    config::StreamReplayMode,
     http_exchange::ObservedRequest,
     protocol::{CHAT_COMPLETIONS_PATH, is_streaming_chat_completions_request},
     replay_observability::{
@@ -28,10 +29,21 @@ use crate::{
 #[path = "replay_request.rs"]
 mod replay_request;
 
+#[path = "replay_response.rs"]
+pub(crate) mod replay_response;
+
 #[path = "replay_types.rs"]
-mod replay_types;
+pub(crate) mod replay_types;
 
 use replay_request::{canonicalize_observed_request, recorded_canonical_request, recorded_hash};
+pub(crate) use replay_response::RawTranscriptBody;
+use replay_response::{
+    NonStreamReplayParts,
+    StreamBodyOutcome,
+    StreamReplayParts,
+    non_stream_response,
+    stream_response,
+};
 pub(crate) use replay_types::{ReplayBody, ReplayContext, ReplayError, ReplayResponse};
 
 /// Thread-safe replay orchestration boundary.
@@ -45,6 +57,8 @@ pub(crate) struct ReplayService {
     matched_count: Arc<AtomicU64>,
     /// Number of cassette mismatches reported by this service.
     mismatch_count: Arc<AtomicU64>,
+    /// How recorded stream bodies are shaped into a replay response.
+    stream_mode: StreamReplayMode,
 }
 
 impl ReplayService {
@@ -57,12 +71,24 @@ impl ReplayService {
 
     /// Creates a replay service with contextual observability fields.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn with_context(engine: ReplayMatchEngine, context: ReplayContext) -> Self {
+        Self::with_context_and_mode(engine, context, StreamReplayMode::default())
+    }
+
+    /// Creates a replay service with context and an explicit stream replay mode.
+    #[must_use]
+    pub(crate) fn with_context_and_mode(
+        engine: ReplayMatchEngine,
+        context: ReplayContext,
+        stream_mode: StreamReplayMode,
+    ) -> Self {
         Self {
             engine: Arc::new(Mutex::new(engine)),
             context,
             matched_count: Arc::new(AtomicU64::new(0)),
             mismatch_count: Arc::new(AtomicU64::new(0)),
+            stream_mode,
         }
     }
 
@@ -254,25 +280,57 @@ impl ReplayService {
                 status,
                 headers,
                 events,
+                raw_transcript,
                 ..
-            } => {
-                debug!(
-                    target: "spycatcher.harness.replay",
-                    concat!(
-                        "building replay response from recorded interaction ",
-                        "is_stream_request={is_stream_request} response_kind=stream ",
-                        "event_count={}",
-                    ),
-                    events.len(),
-                    is_stream_request = is_stream_request,
-                );
-                Ok(ReplayResponse {
+            } => self.response_from_stream(
+                StreamReplayParts {
                     status: *status,
-                    headers: headers.clone(),
-                    body: ReplayBody::Events(events.clone()),
-                })
-            }
+                    headers,
+                    events,
+                    raw_transcript,
+                },
+                is_stream_request,
+            ),
         }
+    }
+
+    /// Builds a stream replay response in the configured stream mode.
+    ///
+    /// The body shape is decided by `replay_response`; this method keeps only
+    /// the observability and rejection policy. A raw-mode recording with events
+    /// but no transcript is logged as an `unsupported_stream` rejection before
+    /// the match commits, so the interaction stays available for a later
+    /// request in either mode.
+    fn response_from_stream(
+        &self,
+        parts: StreamReplayParts<'_>,
+        is_stream_request: bool,
+    ) -> Result<ReplayResponse, ReplayError> {
+        debug!(
+            target: "spycatcher.harness.replay",
+            concat!(
+                "building replay response from recorded interaction ",
+                "is_stream_request={is_stream_request} response_kind=stream ",
+                "stream_mode={stream_mode:?} event_count={event_count} ",
+                "transcript_len={transcript_len}",
+            ),
+            is_stream_request = is_stream_request,
+            stream_mode = self.stream_mode,
+            event_count = parts.events.len(),
+            transcript_len = parts.raw_transcript.len(),
+        );
+        let body = match stream_response(parts, self.stream_mode) {
+            StreamBodyOutcome::Body(body) => body,
+            StreamBodyOutcome::UnsupportedTranscript => {
+                self.log_rejection("unsupported_stream", CHAT_COMPLETIONS_PATH);
+                return Err(ReplayError::UnsupportedStream);
+            }
+        };
+        Ok(ReplayResponse {
+            status: parts.status,
+            headers: parts.headers.to_vec(),
+            body,
+        })
     }
 
     /// Rejects streaming requests that only have a non-stream recording.
@@ -299,11 +357,7 @@ impl ReplayService {
             ),
             is_stream_request = is_stream_request,
         );
-        Ok(ReplayResponse {
-            status: parts.status,
-            headers: parts.headers.to_vec(),
-            body: ReplayBody::OneShot(parts.body.to_vec()),
-        })
+        Ok(non_stream_response(parts))
     }
 }
 
@@ -320,17 +374,6 @@ impl InteractionPositionMetrics for crate::cassette::InteractionPosition {
             Self::Expected(index) | Self::Exhausted(index) | Self::KeyedMiss(index) => index,
         }
     }
-}
-
-/// Borrowed cassette fields used to build a non-stream replay response.
-#[derive(Clone, Copy)]
-struct NonStreamReplayParts<'a> {
-    /// Status code recorded in the cassette.
-    status: u16,
-    /// Headers recorded in their original order.
-    headers: &'a [(String, String)],
-    /// Response bytes recorded in the cassette.
-    body: &'a [u8],
 }
 
 #[cfg(test)]

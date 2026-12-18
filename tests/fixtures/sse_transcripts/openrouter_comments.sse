@@ -1,0 +1,10 @@
+: OPENROUTER PROCESSING
+
+data: {"id":"chunk-1","choices":[{"delta":{"content":"Hi"}}]}
+
+: OPENROUTER PROCESSING
+
+data: {"id":"error","error":{"code":502,"message":"upstream error"}}
+
+data: [DONE]
+

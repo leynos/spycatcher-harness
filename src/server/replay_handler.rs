@@ -21,7 +21,11 @@ use axum::{
 use serde_json::json;
 use tracing::{debug, info, info_span, warn};
 
-use super::{replay::ReplayAppState, replay_stream::build_stream_body};
+use super::{
+    replay::ReplayAppState,
+    replay_stream::build_stream_body,
+    replay_transcript::build_transcript_body,
+};
 use crate::{
     cassette::{InteractionPosition, MismatchDiagnostic},
     http_exchange::{ObservedRequest, parse_json_bytes, selected_request_headers},
@@ -33,6 +37,16 @@ use crate::{
     replay::{ReplayBody, ReplayError, ReplayResponse},
     replay_observability::MODE_REPLAY,
 };
+
+/// Actionable explanation for a raw-mode stream recording without bytes.
+///
+/// The previous message claimed streaming replay was unimplemented, which would
+/// now mislead a CI user into thinking the feature had regressed.
+const UNSUPPORTED_STREAM_MESSAGE: &str = concat!(
+    "raw transcript stream replay requires a recorded raw_transcript; the ",
+    "matched interaction has events but an empty raw_transcript; re-record it ",
+    "or use stream_mode = parsed_events",
+);
 
 /// Axum route handler for replay-mode chat completions playback.
 pub(crate) async fn replay_chat_completions_handler(
@@ -109,14 +123,24 @@ fn build_replay_response(
         headers,
         body: replay_body,
     } = response;
-    let (is_stream, axum_body) = match replay_body {
-        ReplayBody::OneShot(bytes) => (false, axum::body::Body::from(bytes)),
-        ReplayBody::Events(events) => (true, build_stream_body(events, labels)),
+    let (is_stream, is_adapter_framed, axum_body) = match replay_body {
+        ReplayBody::OneShot(bytes) => (false, false, axum::body::Body::from(bytes)),
+        ReplayBody::Events(events) => (true, true, build_stream_body(events, labels)),
+        ReplayBody::Transcript(transcript) => {
+            (true, true, build_transcript_body(transcript, labels))
+        }
     };
     let mut built = Response::new(axum_body);
     *built.status_mut() = replay_status_code(status);
     let mut has_content_type = false;
     for (name, value) in headers {
+        // A stream body's length and transfer encoding are produced by the
+        // adapter that frames it. A recorded value would contradict the actual
+        // body: a wrong content-length truncates it, and a recorded chunked
+        // encoding double-frames it. Drop both for stream responses.
+        if is_adapter_framed && is_framing_header(&name) {
+            continue;
+        }
         add_replay_header(&mut built, &mut has_content_type, &name, &value);
     }
     if is_stream && !has_content_type {
@@ -125,6 +149,14 @@ fn build_replay_response(
             .insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
     }
     built
+}
+
+/// Reports whether `name` is an HTTP message-framing header.
+///
+/// These describe the transfer of a body, not the response itself, so a
+/// recorded value cannot be replayed alongside a body the adapter frames.
+const fn is_framing_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("transfer-encoding")
 }
 
 /// Appends a valid replay header and records whether it supplies the content type.
@@ -173,11 +205,7 @@ fn build_replay_error_response(error: &ReplayError) -> Response<axum::body::Body
         ),
         ReplayError::UnsupportedStream => (
             StatusCode::NOT_IMPLEMENTED,
-            json_error_body(
-                "unsupported_stream",
-                "streaming chat completions replay is not implemented yet",
-            )
-            .into_bytes(),
+            json_error_body("unsupported_stream", UNSUPPORTED_STREAM_MESSAGE).into_bytes(),
         ),
         ReplayError::StreamCassetteRequiredForStreamRequest => (
             StatusCode::NOT_IMPLEMENTED,

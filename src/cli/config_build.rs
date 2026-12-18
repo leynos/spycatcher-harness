@@ -43,11 +43,20 @@ pub(super) fn to_record_config(
 }
 
 /// Converts replay CLI and merged arguments into replay-mode [`HarnessConfig`].
+///
+/// The stream mode is mapped from the merged arguments rather than through the
+/// shared overrides macro: it is replay-only, and `StreamModeArg` already
+/// carries the file, environment, and command-line spellings.
 pub(super) fn to_replay_config(
     cli_args: &ReplayArgs,
     merged_args: &ReplayArgs,
 ) -> Result<HarnessConfig, CliConfigError> {
-    build_config((cli_args, merged_args).into(), config::Mode::Replay, None)
+    let mut harness_config =
+        build_config((cli_args, merged_args).into(), config::Mode::Replay, None)?;
+    if let Some(stream_mode) = merged_args.stream_mode {
+        harness_config.replay.stream_mode = stream_mode.into();
+    }
+    Ok(harness_config)
 }
 
 /// Converts verify CLI and merged arguments into verify-mode [`HarnessConfig`].

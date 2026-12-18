@@ -29,9 +29,14 @@ mod http_exchange;
 pub mod i18n;
 pub mod protocol;
 pub mod replay;
+mod replay_consistency;
+mod replay_consistency_log;
 mod replay_observability;
 pub mod server;
 mod sse;
+mod sse_frames;
+#[cfg(test)]
+mod test_tracing;
 pub mod upstream;
 
 use std::net::SocketAddr;
