@@ -298,6 +298,16 @@ arguments to the returned `Command`. Use this fixture instead of mutating the
 test process environment; the child-process boundary is the accepted exemption
 that permits `Command::env_clear`.
 
+Warning-capture tests that drive a production entry point share the
+`RecordedEvents` recorder in `src/test_tracing.rs`. It installs a thread-local
+`tracing` subscriber for the duration of the closure and records warning lines.
+Use it when a test must prove that an entry point emits a warning rather than
+only that a helper computes one.
+
+The `interrogate` Python docstring gate runs over `INTERROGATE_TARGETS`, which
+defaults to `tests scripts`, so Python definitions under `scripts/` are checked
+alongside test modules.
+
 ## Module layout
 
 The library crate (`src/lib.rs`) contains the following top-level public and
@@ -575,6 +585,32 @@ though the bytes, not the events, determine the body. Cassette names, hashes,
 interaction identifiers, and user input belong in tracing fields or logs, not
 metric labels.
 
+### Stream replay mode selection
+
+`config::StreamReplayMode` selects how replay emits a recorded streamed
+response: `ParsedEvents` (the default) re-serializes the recorded events, and
+`RawTranscript` replays the recorded upstream bytes in dispatch-aligned frames.
+The user-facing spellings are `snake_case` (`parsed_events` and
+`raw_transcript`) in every layer: the `--stream-mode` CLI flag, the
+`SPYCATCHER_HARNESS_CMDS_REPLAY_STREAM_MODE` environment variable, and the
+`cmds.replay.stream_mode` configuration-file key. Precedence is command line
+over environment over file over the `StreamReplayMode` default.
+`cli_args::StreamModeArg` mirrors the enum for the CLI and deliberately carries
+no clap default; a clap default would make the command-line layer always win
+and hide the file and environment settings. `to_replay_config` maps the merged
+argument into `HarnessConfig::replay.stream_mode`.
+
+`ReplayService::with_context_and_mode` carries the selected mode into the
+domain. `src/server/replay.rs` calls it from `ReplayAppState::from_config`,
+which is also the start-up boundary that runs the raw-mode transcript
+consistency check; an inconsistent cassette warns there but never fails
+start-up. `src/replay_response.rs` owns response shaping without matching,
+locking, or logging: `stream_response` chooses `ReplayBody::Events` or
+`ReplayBody::Transcript` from `StreamReplayParts` and reports
+`StreamBodyOutcome::UnsupportedTranscript` when raw mode meets events without a
+transcript, while `non_stream_response` builds `ReplayBody::OneShot` from
+`NonStreamReplayParts`.
+
 ### `Clock` and `SystemClock` (`src/server/record_metadata.rs`)
 
 `Clock` is a single-method trait returning the current time as an RFC 3339
@@ -662,7 +698,10 @@ oracles in `src/sse_frames_oracles.rs` are the deliberate exception. Keep the
 module free of types Verus cannot include, and keep the kernel's body inside
 `verified_kernel_function!` so Cargo and Verus compile the same code. If a
 change requires new ghost annotations, extend `src/sse_frames_macros.rs` rather
-than introducing a second expansion shape.
+than introducing a second expansion shape. That file is a `#[macro_use]` child
+module of `src/sse_frames.rs`, and its Verus arm is selected by the
+`verus_keep_ghost` cfg declared in `Cargo.toml`; ordinary Cargo builds compile
+the plain arm.
 
 The proof tooling is pinned in `tools/verus/VERSION`, `tools/verus/SHA256SUMS`,
 and `tools/rust-prover-tools/REF`. A developer runs `make verus-install` once
@@ -670,12 +709,17 @@ and `tools/rust-prover-tools/REF`. A developer runs `make verus-install` once
 `make verus` attempts `verus/lib.rs`, `make verus-selftest` requires the
 deliberately false `verus/smoke.rs` to be rejected, and `make verus-mutation`
 applies the three kernel mutants and requires each to fail with its predicate
-named. `make verus` currently reports `3 verified, 7 errors`, so
-`make verus-mutation` refuses to run its mutants and instead reports the
-failing baseline as `EP-M4` work. `make verus-selftest` passes already, because
-the scaffold compiles even where the proof does not discharge. None of these
-targets runs in `make all`, and no CI workflow runs them while ADR 0005 is
-Proposed.
+named. The Verus targets need `uv`: `make verus-install`, `make verus`,
+`make verus-selftest`, and `make verus-mutation` resolve `rust-prover-tools`,
+which declares Python 3.14 or newer, so `PROVER_TOOLS` selects Python 3.14. The
+mutation gate's Python script and its `scripts/tests` suite run under Python
+3.13 with `cyclopts` and `plumbum` through
+`python -m unittest discover -s scripts/tests`. `make verus` currently reports
+`3 verified, 7 errors`, so `make verus-mutation` refuses to run its mutants and
+instead reports the failing baseline as `EP-M4` work. `make verus-selftest`
+passes already, because the scaffold compiles even where the proof does not
+discharge. None of these targets runs in `make all`, and no CI workflow runs
+them while ADR 0005 is Proposed.
 
 `src/server/replay_transcript.rs` is the Axum adapter. It converts the recorded
 bytes to `Bytes` once, calls the kernel, and yields `bytes.slice(start..end)`

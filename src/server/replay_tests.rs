@@ -27,6 +27,7 @@ use crate::{
     },
     config::{HarnessConfig, ReplayConfig, StreamReplayMode},
     replay_consistency_log::LoggedWarnings,
+    test_tracing::RecordedEvents,
 };
 
 /// Directory, relative to the crate root, that holds generated cassettes.
@@ -192,15 +193,46 @@ fn parsed_mode_never_checks_the_transcript() {
 }
 
 #[rstest]
-fn from_config_accepts_an_inconsistent_cassette() {
+fn from_config_warns_when_the_transcript_and_events_disagree() {
     let path = store_stream_cassette(TRANSCRIPT, "{\"chunk\": \"b\"}");
     let config = replay_config_for(&path, StreamReplayMode::RawTranscript);
+    let recorder = RecordedEvents::default();
 
-    let state = ReplayAppState::from_config(&config, &store(&path));
+    let state = recorder.capture(|| ReplayAppState::from_config(&config, &store(&path)));
 
     assert!(
         state.is_ok(),
         "an inconsistent transcript must warn, never refuse start-up, got {:?}",
         state.err(),
+    );
+    assert!(
+        recorder.contains("raw_transcript stream replay ignores recorded events"),
+        "start-up must emit the named warning through from_config, saw {:?}",
+        recorder.lines(),
+    );
+    assert!(
+        recorder.contains("raw_transcript stream replay found inconsistent interactions"),
+        "start-up must emit the summary warning through from_config, saw {:?}",
+        recorder.lines(),
+    );
+}
+
+#[rstest]
+fn from_config_is_quiet_when_the_transcript_matches_its_events() {
+    let path = store_stream_cassette(TRANSCRIPT, "{\"chunk\": \"a\"}");
+    let config = replay_config_for(&path, StreamReplayMode::RawTranscript);
+    let recorder = RecordedEvents::default();
+
+    let state = recorder.capture(|| ReplayAppState::from_config(&config, &store(&path)));
+
+    assert!(
+        state.is_ok(),
+        "a consistent cassette must start cleanly, got {:?}",
+        state.err(),
+    );
+    assert!(
+        recorder.lines().is_empty(),
+        "a consistent cassette must not log a warning through from_config, saw {:?}",
+        recorder.lines(),
     );
 }

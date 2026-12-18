@@ -1,39 +1,22 @@
 //! Unit tests for bounded consistency-warning emission.
 //!
-//! The tests drive the real emitter under a scoped recording subscriber, so
-//! they assert the records an operator's sink would receive as well as the
-//! policy counts the function returns. Both are part of the contract: the
-//! counts describe the decision, and the captured records prove the decision
-//! reaches the log.
-//!
-//! A scoped subscriber is used rather than `tracing_test::traced_test` because
-//! these events carry the explicit target `spycatcher.harness.replay`, and
-//! `traced_test` installs a per-crate environment filter that such a target
-//! does not match. The emitter is synchronous, so a thread-local default is
-//! enough.
+//! The tests drive the real emitter under the shared scoped recording
+//! subscriber, so they assert the records an operator's sink would receive as
+//! well as the policy counts the function returns. Both are part of the
+//! contract: the counts describe the decision, and the captured records prove
+//! the decision reaches the log.
 //!
 //! The warning text names only the interaction index and a fixed reason label.
 //! One test pins that shape, because a raw transcript can hold prompts and
 //! completions, and none of them may reach a log line.
 
-use std::{
-    fmt::Write as _,
-    sync::{Arc, Mutex},
-};
-
 use rstest::rstest;
-use tracing::{
-    Event,
-    Level,
-    Metadata,
-    Subscriber,
-    field::{Field, Visit},
-    span::{Attributes, Id, Record},
-    subscriber::with_default,
-};
 
 use super::*;
-use crate::replay_consistency::{Inconsistency, InconsistencyReason};
+use crate::{
+    replay_consistency::{Inconsistency, InconsistencyReason},
+    test_tracing::RecordedEvents,
+};
 
 /// The text shared by every per-interaction warning.
 const NAMED_WARNING: &str = "raw_transcript stream replay ignores recorded events";
@@ -43,63 +26,6 @@ const SUMMARY_WARNING: &str = "raw_transcript stream replay found inconsistent i
 
 /// The target the emitter must use for every record.
 const REPLAY_TARGET: &str = "spycatcher.harness.replay";
-
-/// Collects the warning records emitted on the current thread.
-#[derive(Clone, Default)]
-struct RecordedEvents(Arc<Mutex<Vec<String>>>);
-
-impl RecordedEvents {
-    /// Returns the captured lines, or an empty list if the lock was poisoned.
-    fn lines(&self) -> Vec<String> { self.0.lock().map(|lines| lines.clone()).unwrap_or_default() }
-
-    /// Reports whether any captured line contains `needle`.
-    fn contains(&self, needle: &str) -> bool {
-        self.lines().iter().any(|line| line.contains(needle))
-    }
-
-    /// Runs `emit` with this recorder installed as the thread's subscriber.
-    fn capture<T>(&self, emit: impl FnOnce() -> T) -> T { with_default(self.clone(), emit) }
-}
-
-impl Subscriber for RecordedEvents {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool { *metadata.level() <= Level::WARN }
-
-    fn new_span(&self, _span: &Attributes<'_>) -> Id { Id::from_u64(1) }
-
-    fn record(&self, _span: &Id, _values: &Record<'_>) {}
-
-    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
-
-    fn event(&self, event: &Event<'_>) {
-        let mut visitor = LineVisitor {
-            line: format!("target={}", event.metadata().target()),
-        };
-        event.record(&mut visitor);
-        if let Ok(mut lines) = self.0.lock() {
-            lines.push(visitor.line);
-        }
-    }
-
-    fn enter(&self, _span: &Id) {}
-
-    fn exit(&self, _span: &Id) {}
-}
-
-/// Renders one event's fields as `key=value` pairs.
-struct LineVisitor {
-    /// The line being built.
-    line: String,
-}
-
-impl Visit for LineVisitor {
-    fn record_str(&mut self, field: &Field, value: &str) {
-        write!(self.line, " {}={value}", field.name()).expect("writing to a String cannot fail");
-    }
-
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        write!(self.line, " {}={value:?}", field.name()).expect("writing to a String cannot fail");
-    }
-}
 
 #[rstest]
 fn consistent_report_emits_nothing() {

@@ -107,8 +107,16 @@ async fn build_replay_response_streams_a_transcript_with_event_stream_content_ty
 }
 
 #[rstest::rstest]
+#[case::transcript(ReplayBody::Transcript(RawTranscriptBody {
+    bytes: b"data: a\n\n".to_vec(),
+    event_count: 1,
+}))]
+#[case::parsed_events(ReplayBody::Events(vec![StreamEvent::Data {
+    raw: "a".to_owned(),
+    parsed_json: None,
+}]))]
 #[tokio::test]
-async fn transcript_replay_drops_recorded_framing_headers() {
+async fn stream_replay_drops_recorded_framing_headers(#[case] body: ReplayBody) {
     let response = ReplayResponse {
         status: 200,
         headers: vec![
@@ -116,22 +124,18 @@ async fn transcript_replay_drops_recorded_framing_headers() {
             ("content-length".to_owned(), "5".to_owned()),
             ("transfer-encoding".to_owned(), "chunked".to_owned()),
         ],
-        body: ReplayBody::Transcript(RawTranscriptBody {
-            bytes: b"data: a\n\n".to_vec(),
-            event_count: 1,
-        }),
+        body,
     };
 
     let built = build_replay_response(response, &labels());
 
     assert!(
         built.headers().get("content-length").is_none(),
-        "a transcript body is framed by the adapter, so a recorded content-length must not survive",
+        "a stream body is framed by the adapter, so a recorded content-length must not survive",
     );
     assert!(
         built.headers().get("transfer-encoding").is_none(),
-        "a transcript body is framed by the adapter, so a recorded transfer-encoding must not \
-         survive",
+        "a stream body is framed by the adapter, so a recorded transfer-encoding must not survive",
     );
 }
 

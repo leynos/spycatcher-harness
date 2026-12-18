@@ -35,6 +35,8 @@ mod replay_observability;
 pub mod server;
 mod sse;
 mod sse_frames;
+#[cfg(test)]
+mod test_tracing;
 pub mod upstream;
 
 use std::net::SocketAddr;

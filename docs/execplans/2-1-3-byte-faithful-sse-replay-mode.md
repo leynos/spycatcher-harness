@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: APPROVED (user approved on 2026-12-16; implementation in progress)
+Status: COMPLETE except `EP-M4`, which is deferred under the documented fallback
 
 Branch: `2-1-3-byte-faithful-sse-replay-mode`
 
@@ -478,6 +478,16 @@ file-level plan in `Plan of work`.
   child-process tests moved to `tests/sse_python_client/child_process_tests.rs`
   to keep the module under 400 lines; new regressions cover a bounded reap
   deadline and deadline errors that retain termination and reap failures.
+- [x] (2026-12-18) Pre-merge check reconciliation. The parsed-event response
+  path gained a parameterized framing-header drop test alongside the transcript
+  case, and `src/sse_frames_macros.rs` became a `#[macro_use]` child module
+  with a `//!` module doc so every Rust file carries module documentation.
+  `src/server/replay_tests.rs` captures warnings emitted through
+  `ReplayAppState::from_config` for inconsistent and consistent cassettes,
+  using the shared `src/test_tracing.rs` recorder. The developer and testing
+  guides document stream-mode selection, the `verus_keep_ghost` cfg, and the
+  `uv`/Python requirements of the Verus targets, and the status line above
+  matches the Outcomes section.
 
 ## Surprises & discoveries
 

@@ -94,6 +94,10 @@ entrypoint, and optional suite-local step, world, fixture, and helper modules.
   assertions and the kernel's postconditions, loop invariant, index bound and
   arithmetic checks. So `make verus` is a developer tool and not a gate.
   `make verus-mutation` refuses to run its mutants while that baseline fails.
+  The Verus targets use `uv` and `rust-prover-tools`, which requires Python
+  3.14; the mutation gate and its script suite run under Python 3.13 with
+  `cyclopts` and `plumbum`, invoked as
+  `python -m unittest discover -s scripts/tests`.
 
 ### Representative streaming clients
 

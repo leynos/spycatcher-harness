@@ -73,7 +73,9 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-include!("sse_frames_macros.rs");
+#[macro_use]
+#[path = "sse_frames_macros.rs"]
+mod sse_frames_macros;
 
 verified_kernel_function! {
 /// Returns the offsets at which `transcript` may be split for replay.
