@@ -197,6 +197,64 @@ use super::{
     GOOD_WORKFLOW.to_owned(),
     "never invokes the prover-tools CLI"
 )]
+#[case::prover_tools_no_op(
+    // `:` is a shell builtin that succeeds without running the prover, so a
+    // command that only contains the right words is not evidence.
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        "PROVER_TOOLS ?= : run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::prover_tools_true(
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        "PROVER_TOOLS ?= true run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::prover_tools_asks_for_help(
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        "PROVER_TOOLS ?= uv tool run --help --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::prover_tools_order_swapped(
+    // `tool run` must come directly after `uv`; swapped order is not a uv call.
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        "PROVER_TOOLS ?= tool run uv --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::unspaced_flags_recursive_assignment(
+    // GNU Make accepts `NAME=value` without whitespace around `=`.
+    format!("{GOOD_MAKEFILE}VERUS_FLAGS=--proof-file Makefile\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "names no file under verus/"
+)]
+#[case::unspaced_flags_simple_assignment(
+    format!("{GOOD_MAKEFILE}VERUS_FLAGS:=--proof-file Makefile\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "names no file under verus/"
+)]
+#[case::unspaced_source_recursive_assignment(
+    format!(
+        "{GOOD_MAKEFILE}PROVER_TOOLS_SOURCE=git+https://github.com/leynos/rust-prover-tools@main\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "does not pin a commit revision"
+)]
+#[case::unspaced_tools_recursive_assignment(
+    format!("{GOOD_MAKEFILE}PROVER_TOOLS=echo prover-tools\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
 fn the_validator_rejects_neutered_makefile(
     #[case] makefile: String,
     #[case] workflow: String,

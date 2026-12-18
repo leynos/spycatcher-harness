@@ -970,9 +970,11 @@ wiring between a merged change and an unrun proof. It parses the real
 - The `verus` target's recipe, as Make would run it, invokes `verus run`
   through the `prover-tools` CLI, rather than printing the call or running a
   suppression flag such as `-n`.
-- The workflow's proof step runs `make verus` as a step command, and the
-  prover is installed through the pinned `install-prover-tools` action at a
-  commit revision.
+- The workflow's proof step runs `make verus` as a one-line step command, and
+  the prover is installed through the pinned `install-prover-tools` action at a
+  commit revision. A multi-line `run: |` script is treated as data, because
+  recognizing an execution inside arbitrary shell text would also accept a
+  script that merely prints the command.
 - Both the `pull_request` and `push` triggers list every watched path and no
   later `!` filter excludes one or a subpath of one.
 

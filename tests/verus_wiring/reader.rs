@@ -177,12 +177,16 @@ enum Operator {
 }
 
 /// Returns whether a line assigns `name`, with its operator and value text.
+///
+/// GNU Make accepts both `NAME = value` and `NAME=value`, so the operator may
+/// follow the name directly or after whitespace.
 fn assignment<'a>(line: &'a str, name: &str) -> Option<(Operator, &'a str)> {
     let after_name = line.strip_prefix(name)?;
-    if !after_name.starts_with([' ', '\t']) {
-        return None;
-    }
-    let text = after_name.trim_start();
+    let text = if after_name.starts_with([' ', '\t']) {
+        after_name.trim_start()
+    } else {
+        after_name
+    };
     if let Some(value) = text.strip_prefix("?=") {
         return Some((Operator::Conditional, value));
     }

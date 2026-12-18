@@ -12,6 +12,9 @@ use super::{Makefile, Wiring, gate_problem, wiring_problem};
 #[path = "cases.rs"]
 mod cases;
 
+#[path = "filter_cases.rs"]
+mod filter_cases;
+
 #[path = "make_cases.rs"]
 mod make_cases;
 
@@ -102,8 +105,9 @@ fn a_continued_value_is_joined(#[case] replacement: &str) {
         "      - run: make verus\n",
         concat!(
             "      - run: |\n",
+            "          cat <<'EOF'\n",
             "          if: false\n",
-            "          echo ready\n",
+            "          EOF\n",
             "      - run: make verus\n",
         )
     )
@@ -117,6 +121,27 @@ fn a_continued_value_is_joined(#[case] replacement: &str) {
             "          echo ready\n",
             "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
         )
+    )
+)]
+#[case::step_like_text_in_a_scalar_body(
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        concat!(
+            "      - run: |\n",
+            "          cat <<'EOF'\n",
+            "          - run: make verus\n",
+            "          if: false\n",
+            "          EOF\n",
+            "      - run: make verus\n",
+        )
+    )
+)]
+#[case::double_quoted_negative_sibling_directory(
+    // A double-quoted negation names a different directory, so it excludes
+    // nothing under `verus/` and must stay accepted.
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  push:",
+        "      - '.github/workflows/proofs.yml'\n      - \"!verus-archive/**\"\n  push:"
     )
 )]
 fn the_validator_accepts_still_valid_wiring(#[case] workflow: String) {
@@ -170,6 +195,20 @@ fn the_validator_accepts_still_valid_wiring(#[case] workflow: String) {
         ),
     )
 )]
+#[case::make_variables_prefixing_the_tool(
+    // The repository's real recipe prefixes `uv` with `$(UV_ENV)` and `$(UV)`
+    // and passes `--python` before `--from`; that form must stay accepted.
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        concat!(
+            "PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python 3.14 ",
+            "--from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        ),
+    )
+)]
+#[case::unspaced_conditional_does_not_override(format!(
+    "{GOOD_MAKEFILE}PROVER_TOOLS_SOURCE?=git+https://github.com/leynos/rust-prover-tools@main\n"
+))]
 fn the_validator_accepts_still_valid_makefile(#[case] makefile: String) {
     let problem = wiring_problem(&Wiring::new(makefile, GOOD_WORKFLOW.to_owned()));
     assert_eq!(
@@ -186,6 +225,14 @@ fn the_validator_accepts_still_valid_makefile(#[case] makefile: String) {
 #[case::test_runs_verus("test:\n\tcargo test\n\tmake verus\n", "`test` runs a Verus step")]
 #[case::lint_depends_on_verus("lint: verus\n\tcargo clippy\n", "`lint` depends on `verus`")]
 #[case::test_depends_on_install_verus("test: verus\n\tcargo test\n", "`test` depends on `verus`")]
+#[case::lint_reaches_verus_through_a_helper(
+    "lint: helper\nhelper: verus\n",
+    "`lint` depends on `verus`"
+)]
+#[case::test_reaches_verus_through_a_helper_recipe(
+    "test: helper\nhelper:\n\tmake verus\n",
+    "`test` reaches `helper`, which runs a Verus step"
+)]
 fn the_gate_policy_check_rejects_a_proof_in_the_gates(
     #[case] snippet: &str,
     #[case] problem: &str,

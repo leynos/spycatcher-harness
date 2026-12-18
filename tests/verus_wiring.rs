@@ -214,24 +214,61 @@ pub fn wiring_problem(wiring: &Wiring) -> Option<String> {
 /// states that policy; this reads it from the Makefile it describes.
 #[must_use]
 pub fn gate_problem(makefile: &Makefile) -> Option<String> {
-    // A prerequisite pulls the proof into a gate just as surely as a recipe
-    // line, so both are inspected.
     let proof_targets = ["verus", "install-verus"];
     for gate in ["all", "lint", "test"] {
-        if let Some(word) = makefile
-            .prerequisites(gate)
-            .into_iter()
-            .find(|word| proof_targets.contains(word))
+        let reached = reachable_targets(makefile, gate);
+        if let Some(word) = reached
+            .iter()
+            .skip(1)
+            .find(|target| proof_targets.contains(&target.as_str()))
         {
             return Some(format!("`{gate}` depends on `{word}`"));
         }
-        if let Some(line) = makefile
-            .recipe(gate)
+        if let Some(problem) = proof_recipe(makefile, gate, &reached) {
+            return Some(problem);
+        }
+    }
+    None
+}
+
+/// Returns `gate` and every target reachable from it through prerequisites.
+///
+/// A gate reaches the proof through a helper target just as surely as directly,
+/// so the whole prerequisite chain is followed rather than only the gate's own
+/// prerequisites. The gate itself comes first.
+fn reachable_targets(makefile: &Makefile, gate: &str) -> Vec<String> {
+    let mut reached = vec![gate.to_owned()];
+    let mut next = 0;
+    while let Some(target) = reached.get(next).cloned() {
+        next += 1;
+        for word in makefile.prerequisites(&target) {
+            if !reached.iter().any(|known| known == word) {
+                reached.push(word.to_owned());
+            }
+        }
+    }
+    reached
+}
+
+/// Returns why a gate or a prerequisite of it runs a Verus step, if it does.
+///
+/// A helper target's recipe is part of the gate's work, so a `make verus` there
+/// puts the proof inside the gate exactly as a direct recipe line does.
+fn proof_recipe(makefile: &Makefile, gate: &str, reached: &[String]) -> Option<String> {
+    for target in reached {
+        let Some(line) = makefile
+            .recipe(target)
             .into_iter()
             .find(|line| line.contains("verus"))
-        {
-            return Some(format!("`{gate}` runs a Verus step: {line}"));
-        }
+        else {
+            continue;
+        };
+        let runs = if target == gate {
+            format!("`{gate}` runs a Verus step")
+        } else {
+            format!("`{gate}` reaches `{target}`, which runs a Verus step")
+        };
+        return Some(format!("{runs}: {line}"));
     }
     None
 }

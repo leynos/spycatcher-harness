@@ -30,34 +30,6 @@ use super::{
     GOOD_WORKFLOW.replace("      - run: make verus\n", "      - name: make verus\n"),
     "never runs `make verus`"
 )]
-#[case::pull_request_path_filter_dropped(
-    GOOD_MAKEFILE.to_owned(),
-    GOOD_WORKFLOW.replacen("      - 'verus/**'\n", "", 1),
-    "`pull_request` path filters omit 'verus/**'"
-)]
-#[case::push_path_filter_dropped(
-    GOOD_MAKEFILE.to_owned(),
-    // Only the `push` block loses `Makefile`; `pull_request` keeps all four, so
-    // this fixture isolates the one trigger under test.
-    GOOD_WORKFLOW.replace(
-        concat!(
-            "  push:\n",
-            "    branches: [main]\n",
-            "    paths:\n",
-            "      - 'verus/**'\n",
-            "      - 'tools/verus/**'\n",
-            "      - 'Makefile'\n",
-        ),
-        concat!(
-            "  push:\n",
-            "    branches: [main]\n",
-            "    paths:\n",
-            "      - 'verus/**'\n",
-            "      - 'tools/verus/**'\n",
-        ),
-    ),
-    "`push` path filters omit 'Makefile'"
-)]
 #[case::prover_not_installed(
     GOOD_MAKEFILE.to_owned(),
     GOOD_WORKFLOW.replace(
@@ -105,15 +77,6 @@ use super::{
         "      - if: false\n        uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n"
     ),
     "installs no pinned prover"
-)]
-#[case::negative_filter_excludes_the_proof(
-    // Every positive entry is present, but the later exclusion overrides them.
-    GOOD_MAKEFILE.to_owned(),
-    GOOD_WORKFLOW.replace(
-        "      - '.github/workflows/proofs.yml'\n  push:",
-        "      - '.github/workflows/proofs.yml'\n      - '!verus/**'\n  push:"
-    ),
-    "path filters exclude 'verus/**'"
 )]
 #[case::make_dry_run_only_prints(
     GOOD_MAKEFILE.to_owned(),
@@ -237,16 +200,6 @@ use super::{
     GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make -C . verus\n"),
     "never runs `make verus`"
 )]
-#[case::negative_subpath_filter_excludes_the_proof(
-    // The watched directory is still listed, but a negation removes the proof
-    // file inside it, so a change to the proof does not re-run.
-    GOOD_MAKEFILE.to_owned(),
-    GOOD_WORKFLOW.replace(
-        "      - '.github/workflows/proofs.yml'\n  push:",
-        "      - '.github/workflows/proofs.yml'\n      - '!verus/smoke/**'\n  push:"
-    ),
-    "path filters exclude 'verus/**'"
-)]
 #[case::proof_run_inside_a_block_scalar(
     // The shell only prints this text; the workflow never runs `make verus`.
     GOOD_MAKEFILE.to_owned(),
@@ -290,38 +243,6 @@ use super::{
         ),
     ),
     "installs no pinned prover"
-)]
-#[case::negative_ancestor_tools_filter(
-    GOOD_MAKEFILE.to_owned(),
-    GOOD_WORKFLOW.replace(
-        "      - '.github/workflows/proofs.yml'\n  push:",
-        "      - '.github/workflows/proofs.yml'\n      - '!tools/**'\n  push:"
-    ),
-    "path filters exclude 'tools/verus/**'"
-)]
-#[case::negative_ancestor_github_filter(
-    GOOD_MAKEFILE.to_owned(),
-    GOOD_WORKFLOW.replace(
-        "      - '.github/workflows/proofs.yml'\n  push:",
-        "      - '.github/workflows/proofs.yml'\n      - '!.github/**'\n  push:"
-    ),
-    "path filters exclude '.github/workflows/proofs.yml'"
-)]
-#[case::negative_everything_filter(
-    GOOD_MAKEFILE.to_owned(),
-    GOOD_WORKFLOW.replace(
-        "      - '.github/workflows/proofs.yml'\n  push:",
-        "      - '.github/workflows/proofs.yml'\n      - '!**'\n  push:"
-    ),
-    "path filters exclude 'verus/**'"
-)]
-#[case::negative_glob_segment_filter(
-    GOOD_MAKEFILE.to_owned(),
-    GOOD_WORKFLOW.replace(
-        "      - '.github/workflows/proofs.yml'\n  push:",
-        "      - '.github/workflows/proofs.yml'\n      - '!tools/verus*'\n  push:"
-    ),
-    "path filters exclude 'tools/verus/**'"
 )]
 #[case::shortened_installer_pin(
     GOOD_MAKEFILE.to_owned(),

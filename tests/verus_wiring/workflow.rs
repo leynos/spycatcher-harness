@@ -242,22 +242,20 @@ impl<'a> Job<'a> {
     /// conditions that step, which its own `executes` judges.
     fn executes(&self) -> bool {
         let mut step_indent: Option<usize> = None;
+        let mut scalar: Option<usize> = None;
         for line in &self.lines {
-            // A blank or comment line neither ends a step nor conditions a job,
-            // so the step scope has to survive it; otherwise a step's own `if:`
-            // below a blank line would read as the job's condition.
-            if line.is_inert() {
+            // Inert lines end no step; block-scalar bodies are data, so neither a
+            // step-like line nor an `if:` inside them conditions the job.
+            if line.is_inert() || is_scalar_body(*line, scalar) {
                 continue;
             }
+            scalar = line.opens_block_scalar().then_some(line.key_indent());
             if line.starts_step() {
                 step_indent = Some(line.indent());
                 continue;
             }
             step_indent = step_indent.filter(|open| line.indent() > *open);
-            // Inside a step the line conditions that step, which its own
-            // `executes` judges, so only job-level lines are read here.
-            let is_job_level = step_indent.is_none();
-            if is_job_level && stops_the_job(line.key_text()) {
+            if step_indent.is_none() && stops_the_job(line.key_text()) {
                 return false;
             }
         }

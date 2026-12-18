@@ -6,7 +6,10 @@
 //! pattern grammar separate from the workflow structure that reads the list.
 
 /// Returns a workflow path pattern without its surrounding quotes.
-fn unquote(pattern: &str) -> &str { pattern.trim_matches('\'') }
+///
+/// YAML accepts both single and double quotes around a pattern, so both are
+/// removed before the pattern is compared or interpreted.
+fn unquote(pattern: &str) -> &str { pattern.trim_matches(['\'', '"']) }
 
 /// Returns whether a filter pattern covers some part of a watched path.
 ///
