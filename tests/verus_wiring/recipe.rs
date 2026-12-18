@@ -9,9 +9,11 @@
 /// Returns the value of `--proof-file`, if the flags are a run of options.
 ///
 /// Each `--flag` must be followed by its value, so a line that only mentions a
-/// path in a comment supplies no proof file.
+/// path in a comment supplies no proof file. A shell comment is removed before
+/// the flags are read, so `# --proof-file ...` cannot stand in for the flag.
 pub fn proof_file_argument(flags: &str) -> Option<String> {
-    let words = words(flags);
+    let visible = without_shell_comment(flags);
+    let words = words(visible);
     let positions: Vec<usize> = words
         .iter()
         .enumerate()
@@ -34,9 +36,12 @@ pub fn proof_file_argument(flags: &str) -> Option<String> {
 /// is not evidence that the CLI runs, and neither is a call asking for
 /// `--help`. The tool source must come from the pinned `$(PROVER_TOOLS_SOURCE)`
 /// variable through `--from`, optionally quoted, so a command that runs an
-/// unpinned or unnamed source is rejected too.
+/// unpinned or unnamed source is rejected too. A shell comment is removed
+/// before the words are read, so an escaped Make hash cannot hide the rest of
+/// the command from this check.
 pub fn invokes_prover_tools(command: &str) -> bool {
-    let words = words(command);
+    let visible = without_shell_comment(command);
+    let words = words(visible);
     if words.iter().any(|word| word.has_separator()) {
         return false;
     }
@@ -78,6 +83,105 @@ pub fn contains_separator(word: &str) -> bool { Word(word).has_separator() }
 /// Returns whether the two words are exactly `verus run`.
 fn is_verus_run(pair: &[Word<'_>]) -> bool {
     matches!(pair, [verus, run] if verus.0 == "verus" && run.0 == "run")
+}
+
+/// Returns the command text before any shell comment.
+///
+/// A `#` starts a shell comment only at the start of an unquoted word; Make
+/// turns an escaped hash into literal text the shell would comment out, so
+/// trimming here keeps the command checks from counting words that never
+/// reach the prover. Quoted or backslash-escaped hashes stay in the command.
+fn without_shell_comment(text: &str) -> &str {
+    let start = text
+        .char_indices()
+        .find(|&(at, ch)| starts_shell_comment(text, at, ch))
+        .map(|(at, _)| at);
+    start.map_or(text, |at| text.get(..at).unwrap_or(text))
+}
+
+/// Returns whether `ch` at byte `at` starts a shell comment.
+fn starts_shell_comment(text: &str, at: usize, ch: char) -> bool {
+    if ch != '#' {
+        return false;
+    }
+    let before = text.get(..at).unwrap_or_default();
+    let word_start = before.chars().next_back().is_none_or(is_shell_boundary);
+    word_start && shell_quote_after(before).is_none()
+}
+
+/// Returns whether `ch` can precede the start of a shell word.
+fn is_shell_boundary(ch: char) -> bool { ch.is_whitespace() || ";|&()<>".contains(ch) }
+
+/// Returns the shell quote still open after reading `text`.
+fn shell_quote_after(text: &str) -> Option<char> {
+    text.chars()
+        .fold(ShellState::Unquoted, ShellState::after)
+        .quote()
+}
+
+/// The shell quoting state while scanning a command.
+#[derive(Clone, Copy)]
+enum ShellState {
+    /// Outside any quote.
+    Unquoted,
+    /// After a backslash outside a quote.
+    Escaped,
+    /// Inside single quotes.
+    SingleQuoted,
+    /// Inside double quotes.
+    DoubleQuoted,
+    /// After a backslash inside double quotes.
+    DoubleEscaped,
+}
+
+impl ShellState {
+    /// Returns the state after reading `ch`.
+    fn after(self, ch: char) -> Self {
+        match self {
+            Self::Escaped => Self::Unquoted,
+            Self::DoubleEscaped => Self::DoubleQuoted,
+            Self::SingleQuoted => Self::after_single(ch),
+            Self::DoubleQuoted => Self::after_double(ch),
+            Self::Unquoted => Self::after_unquoted(ch),
+        }
+    }
+
+    /// Returns the quote still open in this state.
+    fn quote(self) -> Option<char> {
+        match self {
+            Self::SingleQuoted => Some('\''),
+            Self::DoubleQuoted | Self::DoubleEscaped => Some('"'),
+            Self::Unquoted | Self::Escaped => None,
+        }
+    }
+
+    /// Returns the state after an unquoted character.
+    fn after_unquoted(ch: char) -> Self {
+        match ch {
+            '\\' => Self::Escaped,
+            '\'' => Self::SingleQuoted,
+            '"' => Self::DoubleQuoted,
+            _ => Self::Unquoted,
+        }
+    }
+
+    /// Returns the state after a single-quoted character.
+    fn after_single(ch: char) -> Self {
+        if ch == '\'' {
+            Self::Unquoted
+        } else {
+            Self::SingleQuoted
+        }
+    }
+
+    /// Returns the state after a double-quoted character.
+    fn after_double(ch: char) -> Self {
+        match ch {
+            '\\' => Self::DoubleEscaped,
+            '"' => Self::Unquoted,
+            _ => Self::DoubleQuoted,
+        }
+    }
 }
 
 /// Splits a command into whitespace-delimited words.

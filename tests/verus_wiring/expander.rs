@@ -1,8 +1,8 @@
 //! Make variable-reference expansion for the wiring reader.
 //!
-//! Keeping expansion, cycle handling, and pinned-source detection together
-//! lets the Makefile reader focus on assignment order while each module stays
-//! within the repository's file length limit.
+//! Keeping expansion, cycle handling, unknown shell results, and pinned-source
+//! detection together lets the Makefile reader focus on assignment order while
+//! each module stays within the repository's file length limit.
 
 use super::{Binding, Flavour, is_commit_revision};
 use crate::makefile_text::Text;
@@ -10,7 +10,9 @@ use crate::makefile_text::Text;
 /// Expands Make variable references against the bindings in force.
 ///
 /// An unknown variable or a reference in a cycle is left as written, so the
-/// recipe guard keeps failing closed on what it cannot resolve.
+/// recipe guard keeps failing closed on what it cannot resolve. A variable set
+/// by a shell `!=` assignment has an unknown value, so any expansion that uses
+/// it is unknown rather than guessed.
 /// `$(PROVER_TOOLS_SOURCE)` stays symbolic only while it holds a pinned
 /// commit, so the pin check still sees the source reference and an immediate
 /// assignment made before a pin is defined fails closed.
@@ -19,6 +21,26 @@ pub(super) struct Expander<'a> {
     variables: &'a [Binding],
     /// Variables currently being expanded, so a cycle terminates.
     seen: Vec<String>,
+}
+
+/// The outcome of looking up one variable reference.
+enum Resolution {
+    /// The variable has a known expanded value.
+    Known(String),
+    /// The variable came from a shell command, so its value is unknown.
+    Unknown,
+    /// No value can be resolved, so the reference stays as written.
+    Unresolved,
+}
+
+/// The result of checking for a variable reference at the start of text.
+enum Reference {
+    /// The text starts with no reference, or one that stays as written.
+    Literal,
+    /// Replace the reference with its value, consuming this many bytes.
+    Value(String, usize),
+    /// The referenced value is unknown, so the whole expansion is unknown.
+    Unknown,
 }
 
 impl<'a> Expander<'a> {
@@ -31,42 +53,50 @@ impl<'a> Expander<'a> {
     }
 
     /// Expands `$(NAME)` and `${NAME}` references using the variable values.
-    pub(super) fn expand(&mut self, text: &str) -> String {
+    ///
+    /// Returns `None` when a referenced value is unknown, so callers fail
+    /// closed instead of treating a shell result as empty text.
+    pub(super) fn expand(&mut self, text: &str) -> Option<String> {
         let mut out = String::new();
         let mut rest = text;
         while let Some(ch) = rest.chars().next() {
-            if let Some((replacement, consumed)) = self.reference_at(rest) {
-                out.push_str(&replacement);
-                rest = rest.get(consumed..).unwrap_or_default();
-                continue;
+            match self.reference_at(rest) {
+                Reference::Value(replacement, consumed) => {
+                    out.push_str(&replacement);
+                    rest = rest.get(consumed..).unwrap_or_default();
+                    continue;
+                }
+                Reference::Unknown => return None,
+                Reference::Literal => {}
             }
             out.push(ch);
             rest = rest.get(ch.len_utf8()..).unwrap_or_default();
         }
-        out
+        Some(out)
     }
 
-    /// Returns the value and byte length of a variable reference at `rest`.
-    ///
-    /// An unresolvable reference is returned unchanged, so the caller keeps
-    /// the exact source text for a later guard to judge.
-    fn reference_at(&mut self, rest: &str) -> Option<(String, usize)> {
+    /// Returns the replacement for a variable reference at the start of `rest`.
+    fn reference_at(&mut self, rest: &str) -> Reference {
         if !rest.starts_with('$') {
-            return None;
+            return Reference::Literal;
         }
-        let (name, token_len) = Text(rest).variable_reference()?;
-        let replacement = self
-            .resolve(&name)
-            .or_else(|| rest.get(..token_len).map(str::to_owned))?;
-        Some((replacement, token_len))
+        let Some((name, token_len)) = Text(rest).variable_reference() else {
+            return Reference::Literal;
+        };
+        match self.resolve(&name) {
+            Resolution::Known(value) => Reference::Value(value, token_len),
+            Resolution::Unknown => Reference::Unknown,
+            Resolution::Unresolved => Reference::Literal,
+        }
     }
 
     /// Returns whether `PROVER_TOOLS_SOURCE` currently holds a pinned commit.
     ///
     /// A recursive source is expanded against the bindings in force, so an
-    /// immediate assignment captures the pin status Make saw at that line.
+    /// immediate assignment captures the pin status Make saw at that line. An
+    /// unknown shell result cannot pin a commit.
     fn source_is_pinned(&mut self) -> bool {
-        let Some((flavour, raw)) = self
+        let Some((flavour, Some(raw))) = self
             .variables
             .iter()
             .find(|binding| binding.name == "PROVER_TOOLS_SOURCE")
@@ -83,32 +113,42 @@ impl<'a> Expander<'a> {
             self.seen.push("PROVER_TOOLS_SOURCE".to_owned());
             let expanded = self.expand(&raw);
             self.seen.pop();
-            expanded
+            let Some(value) = expanded else {
+                return false;
+            };
+            value
         };
         pinned_revision(&source).is_some()
     }
 
-    /// Returns the expanded value of a referenced variable, if resolvable.
-    fn resolve(&mut self, name: &str) -> Option<String> {
+    /// Returns the resolution of a referenced variable.
+    fn resolve(&mut self, name: &str) -> Resolution {
         if name == "PROVER_TOOLS_SOURCE" {
             return if self.source_is_pinned() {
-                None
+                Resolution::Unresolved
             } else {
-                Some(String::new())
+                Resolution::Known(String::new())
             };
         }
         if self.seen.iter().any(|known| known == name) {
-            return None;
+            return Resolution::Unresolved;
         }
-        let binding = self.variables.iter().find(|binding| binding.name == name)?;
+        let Some(binding) = self.variables.iter().find(|binding| binding.name == name) else {
+            return Resolution::Unresolved;
+        };
         if binding.flavour == Flavour::Simple {
-            return Some(binding.value.clone());
+            return binding
+                .value
+                .clone()
+                .map_or(Resolution::Unknown, Resolution::Known);
         }
-        let raw = binding.value.clone();
+        let Some(raw) = binding.value.clone() else {
+            return Resolution::Unknown;
+        };
         self.seen.push(name.to_owned());
         let expanded = self.expand(&raw);
         self.seen.pop();
-        Some(expanded)
+        expanded.map_or(Resolution::Unknown, Resolution::Known)
     }
 }
 

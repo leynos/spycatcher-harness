@@ -40,8 +40,9 @@ struct Binding {
     name: String,
     /// Whether `value` is raw or already expanded.
     flavour: Flavour,
-    /// Raw text for a recursive binding, expanded text for a simple one.
-    value: String,
+    /// Raw text for a recursive binding, expanded text for a simple one, or
+    /// `None` when a `!=` assignment made the value unknown.
+    value: Option<String>,
 }
 
 /// A parsed rule header: its target and prerequisites.
@@ -132,12 +133,16 @@ impl Makefile {
     /// A recursive binding (`=`, `?=`) is expanded with the final values of
     /// the variables it references. A simple binding (`:=`, `::=`, `!=`, or a
     /// `+=` on a simple variable) was expanded as Make read the assignment, so
-    /// its stored value is used directly.
+    /// its stored value is used directly. A value a shell `!=` command
+    /// supplied is unknown, so this reports `None` rather than guessing.
     pub fn variable(&self, name: &str) -> Option<String> {
         let binding = self.variables.iter().find(|binding| binding.name == name)?;
         match binding.flavour {
-            Flavour::Simple => Some(binding.value.clone()),
-            Flavour::Recursive => Some(Expander::new(&self.variables).expand(&binding.value)),
+            Flavour::Simple => binding.value.clone(),
+            Flavour::Recursive => {
+                let raw = binding.value.as_ref()?;
+                Expander::new(&self.variables).expand(raw)
+            }
         }
     }
 
@@ -186,7 +191,7 @@ fn apply_assignment(variables: &mut Vec<Binding>, assignment: Assignment) {
                 variables.push(Binding {
                     name: assignment.name,
                     flavour: Flavour::Recursive,
-                    value: assignment.value,
+                    value: Some(assignment.value),
                 });
             }
         }
@@ -195,7 +200,7 @@ fn apply_assignment(variables: &mut Vec<Binding>, assignment: Assignment) {
             Binding {
                 name: assignment.name,
                 flavour: Flavour::Recursive,
-                value: assignment.value,
+                value: Some(assignment.value),
             },
         ),
         Operator::Immediate => {
@@ -214,7 +219,7 @@ fn apply_assignment(variables: &mut Vec<Binding>, assignment: Assignment) {
             Binding {
                 name: assignment.name,
                 flavour: Flavour::Simple,
-                value: String::new(),
+                value: None,
             },
         ),
         Operator::Append => append_binding(variables, assignment),
@@ -242,7 +247,7 @@ fn append_binding(variables: &mut Vec<Binding>, assignment: Assignment) {
         variables.push(Binding {
             name: assignment.name,
             flavour: Flavour::Recursive,
-            value: assignment.value,
+            value: Some(assignment.value),
         });
         return;
     };
@@ -250,12 +255,20 @@ fn append_binding(variables: &mut Vec<Binding>, assignment: Assignment) {
         return;
     };
     let addition = match flavour {
-        Flavour::Recursive => assignment.value,
+        Flavour::Recursive => Some(assignment.value),
         Flavour::Simple => Expander::new(variables).expand(&assignment.value),
     };
     if let Some(binding) = variables.get_mut(at) {
-        binding.value.push(' ');
-        binding.value.push_str(&addition);
+        binding.value = binding
+            .value
+            .as_ref()
+            .zip(addition)
+            .map(|(current, appended)| {
+                let mut combined = current.clone();
+                combined.push(' ');
+                combined.push_str(&appended);
+                combined
+            });
     }
 }
 

@@ -115,6 +115,57 @@ fn immediate_assignment_captures_unpinned_source() {
     assert_prover_tools_rejected(&makefile);
 }
 
+/// A shell `!=` assignment has an unknown result, so a command that depends on
+/// it cannot be treated as empty or as a harmless prefix.
+#[rstest]
+#[case::recursive(concat!(
+    "ECHO != printf echo\n",
+    "PROVER_TOOLS ?= $(ECHO) uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+))]
+#[case::immediate(concat!(
+    "ECHO != printf echo\n",
+    "PROVER_TOOLS := $(ECHO) uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+))]
+#[case::simple_append(concat!(
+    "ECHO != printf echo\n",
+    "PROVER_TOOLS :=\n",
+    "PROVER_TOOLS += $(ECHO) uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+))]
+fn shell_assignment_result_is_unknown(#[case] replacement: &str) {
+    let makefile = GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        replacement,
+    );
+    assert_prover_tools_rejected(&makefile);
+}
+
+/// An escaped Make hash becomes literal text that the shell reads as a
+/// comment, so the command does not reach `prover-tools`.
+#[test]
+fn escaped_hash_hides_prover_tools_cli() {
+    let makefile = GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" \\# prover-tools\n",
+    );
+    assert_prover_tools_rejected(&makefile);
+}
+
+/// An escaped Make hash before the proof-file flag becomes a shell comment,
+/// so the shell never receives a flag the validator must not count.
+#[test]
+fn escaped_hash_hides_proof_file_flag() {
+    let makefile = GOOD_MAKEFILE.replace(
+        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
+        "VERUS_FLAGS ?= \\# --proof-file verus/smoke/main.rs\n",
+    );
+    let found = wiring_problem(&Wiring::new(&makefile, GOOD_WORKFLOW.to_owned()))
+        .expect("the validator accepted a commented-out proof-file flag");
+    assert!(
+        found.contains("passes no --proof-file value"),
+        "expected the proof-file rejection in {found:?}"
+    );
+}
+
 /// Two backslashes before `#` make the hash start a Make comment, so the
 /// following text is not part of the value and cannot prove wiring.
 #[test]
