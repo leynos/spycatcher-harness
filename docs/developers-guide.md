@@ -919,15 +919,16 @@ installation, and the dependency also stops a parallel
 matters because the pinned installer deletes and moves the published tree
 non-atomically and assumes it owns the directory.
 
-These commands target Linux x86-64 with glibc 2.39 or later, which means Ubuntu
-24.04 or a later release. The pins name only the `x86-linux` Verus archive, and
-both it and the Z3 build bundled with it are tagged for that glibc floor, so
-another architecture has no verified archive to install and an older runtime
-such as Ubuntu 22.04 (glibc 2.35) can refuse to load `verus` or its `z3` with a
-`GLIBC_2.3x not found` error. That failure appears only when the proof runs:
-`make install-verus` can still succeed, because unpacking needs no working
-binary. Supporting another host means adding target selection and matching
-checksums upstream, in `rust-prover-tools`, not here.
+These commands target Linux x86-64. The pins name only the `x86-linux` Verus
+archive; that name is an archive label, not a glibc version tag. Upstream
+builds its release assets on Ubuntu 24.04, so an older runtime such as Ubuntu
+22.04 (glibc 2.35) can refuse to load `verus` or its bundled `z3` with a
+`GLIBC_2.3x not found` error. The archive name is not evidence of the binary's
+minimum glibc version; another architecture has no archive to install. That
+failure appears only when the proof runs: `make install-verus` can still
+succeed, because unpacking needs no working binary. Supporting another host
+means adding target selection and matching checksums upstream, in
+`rust-prover-tools`, not here.
 
 Both targets invoke the `prover-tools` command-line interface (CLI) from
 [`leynos/rust-prover-tools`](https://github.com/leynos/rust-prover-tools)
@@ -964,29 +965,42 @@ wiring between a merged change and an unrun proof. It parses the real
 `Makefile` and `.github/workflows/proofs.yml` through the readers under
 `tests/verus_wiring/` and checks that the proof runs and re-runs:
 
-- `PROVER_TOOLS_SOURCE` pins a full 40-character commit revision, not a
-  branch, tag, or shortened name.
-- `VERUS_FLAGS` passes a `--proof-file` value under `verus/`.
+- `PROVER_TOOLS_SOURCE` names `leynos/rust-prover-tools` and pins a full
+  40-character commit revision, not a branch, tag, or shortened name.
+- `VERUS_FLAGS` passes a `--proof-file` value under `verus/` and carries no
+  shell control operator that could mask a failed proof.
 - The `verus` target's recipe, as Make would run it, invokes `verus run`
   through the `prover-tools` CLI, rather than printing the call, masking its
   failure, or suppressing execution with a flag such as `-n`, `-q`, `-t` or
   their long forms. Make variables in the recipe and flags are expanded before
   the command is judged, so a variable that expands to a no-op or a printer
-  does not pass.
+  does not pass. A later rule with an inline or tab-only recipe replaces the
+  earlier recipe, an `override` assignment outranks later ordinary ones, and a
+  target-specific assignment that overrides a proof variable is rejected.
 - The workflow's proof step runs `make verus` as a one-line step command, and
   the prover is installed through the pinned `install-prover-tools` action at a
   commit revision. A multi-line `run: |` script is treated as data, because
   recognizing an execution inside arbitrary shell text would also accept a
-  script that merely prints the command.
+  script that merely prints the command. Make help, version, failure-ignoring
+  options, and suppressing options do not count. Job and step `if:` and
+  `continue-on-error:` controls are read only from direct mapping fields; jobs
+  are read only from the top-level `jobs:` mapping; and a `run:` command counts
+  only when the effective shell, resolved step over job over workflow
+  `defaults.run.shell`, actually executes the script.
 - Both the `pull_request` and `push` triggers list every watched path and no
-  later `!` filter excludes one or a subpath of one. A watched `/**` tree is
-  covered only by the same directory with its `/**` suffix, because GitHub
-  matches a bare directory name as an exact path.
+  `!` filter after the last positive cover of that path excludes it or a
+  subpath of it; a negation before a later positive cover is re-included. A
+  watched `/**` tree is covered only by the same directory with its `/**`
+  suffix, because GitHub matches a bare directory name as an exact path. Glob
+  metacharacters in a negation, including `*`, `?`, `[` and `+`, are treated as
+  possibly matching.
 
 The same validator runs over fixed fixtures and generated property cases, so a
 fixture and the real check share one definition of "wired". The test does not
 assert the pinned literals themselves: a bump must stay possible without a test
-edit, which is why a reformat or a version change does not break it.
+edit, which is why a reformat or a version change does not break it. The
+behavioural target test also derives the expected `PROVER_TOOLS_SOURCE` from the
+`Makefile` rather than repeating the commit literal.
 
 `make test` also drives the real `make verus` and `make install-verus` targets
 with a stand-in `prover-tools` executable passed through `PROVER_TOOLS`, and

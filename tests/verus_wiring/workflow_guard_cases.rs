@@ -1,0 +1,194 @@
+//! Workflow-reader guard cases added for review follow-up.
+//!
+//! These cover filter ordering and metacharacters, spaced YAML control keys,
+//! nested job fields, top-level `jobs:` scoping, effective shell resolution,
+//! and Make options that ignore failures or print help.
+
+use rstest::rstest;
+
+use super::{
+    super::{Wiring, wiring_problem},
+    good::{GOOD_MAKEFILE, GOOD_WORKFLOW},
+};
+
+/// Asserts the workflow validator rejects a workflow with the expected problem.
+#[track_caller]
+fn assert_rejected(workflow: &str, problem: &str) {
+    let found = wiring_problem(&Wiring::new(GOOD_MAKEFILE, workflow.to_owned()))
+        .expect("the validator accepted broken wiring");
+    assert!(found.contains(problem), "expected {problem:?} in {found:?}");
+}
+
+/// Asserts the workflow validator accepts a workflow.
+#[track_caller]
+fn assert_accepted(workflow: &str) {
+    let problem = wiring_problem(&Wiring::new(GOOD_MAKEFILE, workflow.to_owned()));
+    assert_eq!(
+        problem, None,
+        "the validator rejected valid wiring: {problem:?}"
+    );
+}
+
+/// Replaces the proof step command with `line`.
+fn proof_step(line: &str) -> String { GOOD_WORKFLOW.replace("      - run: make verus\n", line) }
+
+#[rstest]
+#[case::make_help_does_not_execute("      - run: make verus --help\n")]
+#[case::make_short_help("      - run: make verus -h\n")]
+#[case::make_version("      - run: make verus --version\n")]
+#[case::make_short_version("      - run: make verus -v\n")]
+#[case::make_ignores_errors("      - run: make verus -i\n")]
+#[case::make_long_ignore_errors("      - run: make verus --ignore-errors\n")]
+#[case::make_abbreviated_ignore("      - run: make verus --ignore\n")]
+#[case::makeflags_ignores_errors("      - run: MAKEFLAGS=-i make verus\n")]
+#[case::mflags_ignores_errors("      - run: MFLAGS=-i make verus\n")]
+#[case::make_unknown_option("      - run: make verus -o verus\n")]
+fn the_validator_rejects_unsafe_make_options(#[case] line: &str) {
+    let workflow = proof_step(line);
+    assert_rejected(&workflow, "never runs `make verus`");
+}
+
+#[rstest]
+#[case::plus_glob_negation_pull_request(
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  push:",
+        "      - '.github/workflows/proofs.yml'\n      - '!verus+/smoke/**'\n  push:"
+    ),
+    "`pull_request` path filters exclude 'verus/**'"
+)]
+#[case::plus_glob_negation_push(
+    GOOD_WORKFLOW.replace(
+        "      - '.github/workflows/proofs.yml'\n  workflow_dispatch:",
+        "      - '.github/workflows/proofs.yml'\n      - '!verus+/smoke/**'\n  workflow_dispatch:"
+    ),
+    "`push` path filters exclude 'verus/**'"
+)]
+#[case::spaced_job_condition_is_read(
+    GOOD_WORKFLOW.replace(
+        "jobs:\n  verus:\n",
+        "jobs:\n  verus:\n    if : false\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::spaced_job_continue_on_error_with_valid_steps(
+    GOOD_WORKFLOW.replace(
+        "jobs:\n  verus:\n",
+        "jobs:\n  verus:\n    continue-on-error : true\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::spaced_step_condition_is_read(
+    proof_step("      - if : false\n        run: make verus\n"),
+    "never runs `make verus`"
+)]
+#[case::spaced_step_continue_on_error_is_read(
+    proof_step("      - run: make verus\n        continue-on-error : true\n"),
+    "never runs `make verus`"
+)]
+#[case::spaced_job_continue_on_error_is_read(
+    proof_step("      - run: make verus\n    continue-on-error : true\n"),
+    "never runs `make verus`"
+)]
+#[case::step_shell_echoes_script(
+    proof_step("      - run: make verus\n        shell: echo {0}\n"),
+    "never runs `make verus`"
+)]
+#[case::job_default_shell_echoes_script(
+    proof_step("      - run: make verus\n").replace(
+        "  verus:\n",
+        "  verus:\n    defaults:\n      run:\n        shell: echo {0}\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::workflow_default_shell_echoes_script(
+    proof_step("      - run: make verus\n").replace(
+        "jobs:\n",
+        "defaults:\n  run:\n    shell: echo {0}\njobs:\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::quoted_env_multiline_fake_steps(
+    GOOD_WORKFLOW
+        .replace("      - run: make verus\n", "      - run: echo skipped\n")
+        .replace(
+            "jobs:\n",
+            concat!(
+                "env:\n",
+                "  NOTE: \"\n",
+                "    steps:\n",
+                "      - run: make verus\n",
+                "  \"\n",
+                "jobs:\n",
+            )
+        ),
+    "never runs `make verus`"
+)]
+#[case::env_mapping_fake_job(
+    GOOD_WORKFLOW
+        .replace("      - run: make verus\n", "      - run: echo skipped\n")
+        .replace(
+            "jobs:\n",
+            concat!(
+                "env:\n",
+                "  verus:\n",
+                "    steps:\n",
+                "      - run: make verus\n",
+                "jobs:\n",
+            )
+        ),
+    "never runs `make verus`"
+)]
+fn the_validator_rejects_workflow_bypasses(#[case] workflow: String, #[case] problem: &str) {
+    assert_rejected(&workflow, problem);
+}
+
+/// A negation before the last positive cover is re-included and harmless.
+#[test]
+fn a_negation_before_a_later_positive_is_reincluded() {
+    let workflow = GOOD_WORKFLOW.replace(
+        "      - 'verus/**'\n",
+        "      - '!verus/smoke/**'\n      - 'verus/**'\n",
+    );
+    assert_accepted(&workflow);
+}
+
+/// A nested `env:` entry named `if` does not disable the job.
+#[test]
+fn a_nested_job_env_if_field_is_accepted() {
+    let workflow = proof_step("      - run: make verus\n")
+        .replace("  verus:\n", "  verus:\n    env:\n      if: 'false'\n");
+    assert_accepted(&workflow);
+}
+
+/// A step's own shell setting can override a non-executing job default.
+#[test]
+fn a_step_shell_overrides_a_job_default() {
+    let workflow = proof_step("      - run: make verus\n        shell: bash\n").replace(
+        "  verus:\n",
+        "  verus:\n    defaults:\n      run:\n        shell: echo {0}\n",
+    );
+    assert_accepted(&workflow);
+}
+
+/// An execution-preserving trailing Make option is still accepted.
+#[test]
+fn a_silent_make_option_is_accepted() {
+    assert_accepted(&proof_step("      - run: make verus -s\n"));
+}
+
+/// A quoted literal hash in the CLI prefix is not a shell comment.
+#[test]
+fn a_quoted_hash_in_the_cli_prefix_is_accepted() {
+    let makefile = GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        concat!(
+            "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" ",
+            "\"\\#not-a-comment\" prover-tools\n",
+        ),
+    );
+    let problem = wiring_problem(&Wiring::new(&makefile, GOOD_WORKFLOW.to_owned()));
+    assert_eq!(
+        problem, None,
+        "a quoted literal hash was treated as a comment: {problem:?}"
+    );
+}

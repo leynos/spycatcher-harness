@@ -28,6 +28,9 @@ pub struct Assignment {
     pub operator: Operator,
     /// The assigned value with any Make comment removed.
     pub value: String,
+    /// Whether the assignment carried Make's `override` directive, which
+    /// outranks later ordinary assignments.
+    pub is_override: bool,
 }
 
 /// One line of Makefile text.
@@ -38,12 +41,22 @@ pub struct Text<'a>(pub &'a str);
 pub enum Line {
     /// A blank or comment line, which changes nothing.
     Blank,
-    /// A rule header, with its target and prerequisites.
+    /// A rule header, with its target, prerequisites, and any inline recipe.
     Rule {
         /// The target name.
         target: String,
         /// The prerequisites.
         prerequisites: Vec<String>,
+        /// The inline recipe after `;`, if the header carries one. An empty
+        /// string is an explicit empty recipe.
+        inline_recipe: Option<String>,
+    },
+    /// A target-specific variable assignment such as `verus: PROVER_TOOLS = :`.
+    TargetAssignment {
+        /// The target the assignment applies to.
+        target: String,
+        /// The variable assignment.
+        assignment: Assignment,
     },
     /// Anything else: a directive or unparseable text.
     Other,
@@ -57,15 +70,6 @@ impl<'a> Text<'a> {
     pub fn is_inert(self) -> bool {
         let trimmed = self.trimmed();
         trimmed.is_empty() || trimmed.starts_with('#')
-    }
-
-    /// Returns the words of the line, stopping at a comment.
-    pub fn words(self) -> Vec<String> {
-        self.0
-            .split_whitespace()
-            .take_while(|word| !word.starts_with('#'))
-            .map(str::to_owned)
-            .collect()
     }
 
     /// Returns whether the line starts a recipe, a tab-indented line.
@@ -83,19 +87,37 @@ impl<'a> Text<'a> {
         if head.contains('=') || head.contains('$') {
             return Line::Other;
         }
+        let target = head.trim().to_owned();
+        // A rule's trailing comment is not structure: a `;` or `=` inside it
+        // must not create an inline recipe or a target-specific assignment.
+        let body = Text(rest).without_comment();
+        // A target-specific assignment writes `target: NAME op value`; it is
+        // not a prerequisite list. It is recognized before splitting an inline
+        // recipe, because the value may itself contain `;` or `=`.
+        if let Some(assignment) = Text(&body).assignment() {
+            return Line::TargetAssignment { target, assignment };
+        }
+        let (prerequisites, inline_recipe) = match body.split_once(';') {
+            Some((before, after)) => (before, Some(after.trim().to_owned())),
+            None => (body.as_str(), None),
+        };
         Line::Rule {
-            target: head.trim().to_owned(),
-            prerequisites: Self(rest).words(),
+            target,
+            prerequisites: words(prerequisites),
+            inline_recipe,
         }
     }
 
     /// Removes leading whitespace and GNU Make's `override` and `export`
-    /// directives from the line.
+    /// directives from the line, reporting whether `override` was present.
     ///
     /// Both directives still assign the variable, so ignoring one would let a
     /// later `override PROVER_TOOLS = echo ...` slip past the wiring checks.
-    fn without_directives(self) -> Self {
+    /// `override` also gives the assignment priority over later ordinary
+    /// assignments, which the caller must preserve.
+    fn without_directives(self) -> (Self, bool) {
         let mut text = self.0.trim_start_matches([' ', '\t']);
+        let mut is_override = false;
         loop {
             let stripped = ["override", "export"].into_iter().find_map(|directive| {
                 let after = text.strip_prefix(directive)?;
@@ -103,11 +125,12 @@ impl<'a> Text<'a> {
                     .chars()
                     .next()
                     .is_some_and(char::is_whitespace)
-                    .then(|| after.trim_start())
+                    .then(|| (directive, after.trim_start()))
             });
-            let Some(rest) = stripped else {
-                return Self(text);
+            let Some((directive, rest)) = stripped else {
+                return (Self(text), is_override);
             };
+            is_override |= directive == "override";
             text = rest;
         }
     }
@@ -154,7 +177,7 @@ impl<'a> Text<'a> {
     /// `?=`, `:=`, `::=`, `+=`, `!=` and `=` are recognised with or without
     /// surrounding whitespace, as GNU Make accepts.
     pub fn assignment(self) -> Option<Assignment> {
-        let trimmed = self.without_directives();
+        let (trimmed, is_override) = self.without_directives();
         let operators = [
             ("?=", Operator::Conditional),
             ("::=", Operator::Immediate),
@@ -182,6 +205,7 @@ impl<'a> Text<'a> {
             name: name.to_owned(),
             operator,
             value,
+            is_override,
         })
     }
 
@@ -224,15 +248,30 @@ impl<'a> Text<'a> {
     }
 }
 
+/// Splits text into words, stopping at a Make comment.
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .take_while(|word| !word.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Joins backslash-continued physical lines into Make logical lines.
 ///
 /// A backslash at the end of a line joins it to the next, matching how Make
-/// reads continued rule headers and variable values.
+/// reads continued rule headers and variable values. A tab-only recipe line is
+/// preserved as a recipe line: trimming it to empty would turn an explicit
+/// empty replacement recipe into a blank line Make ignores.
 pub fn logical_lines(text: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let mut pending: Option<String> = None;
     for raw in text.lines() {
-        let (content, continues) = Text(raw.trim_end()).split_continuation();
+        let trimmed = if raw.starts_with('\t') && raw.trim().is_empty() {
+            raw
+        } else {
+            raw.trim_end()
+        };
+        let (content, continues) = Text(trimmed).split_continuation();
         let joined = pending.take().map_or_else(
             || content.0.to_owned(),
             |mut open| {

@@ -4,16 +4,21 @@
 //! line. These types read only those fields, so a `name:`, a block-scalar body
 //! or a nested mapping cannot stand in for a `run:` command or an `if:` guard.
 
+use super::{
+    workflow_shell::{ShellSetting, step_shell},
+    workflow_yaml::{Field, unquote},
+};
+
 /// One line of workflow text.
 #[derive(Clone, Copy)]
 pub(super) struct Text<'a>(pub(super) &'a str);
 
-impl<'a> Text<'a> {
-    /// Returns the line without its indent or a leading `- `.
-    pub(super) fn key_text(self) -> &'a str { self.0.trim().trim_start_matches("- ") }
-
+impl Text<'_> {
     /// Returns whether the line begins a workflow step.
-    pub(super) fn starts_step(self) -> bool { self.0.trim_start().starts_with("- ") }
+    pub(super) fn starts_step(self) -> bool {
+        let trimmed = self.0.trim_start();
+        trimmed.starts_with("- ") || trimmed == "-"
+    }
 
     /// Returns the number of leading spaces.
     pub(super) fn indent(self) -> usize { self.0.len() - self.0.trim_start().len() }
@@ -23,103 +28,6 @@ impl<'a> Text<'a> {
         let trimmed = self.0.trim();
         trimmed.is_empty() || trimmed.starts_with('#')
     }
-
-    /// Returns the executable value of a step line, ignoring names and comments.
-    ///
-    /// A block scalar's body is skipped entirely: it is data the shell may
-    /// print, not a key the workflow executes, so an embedded `run:` or
-    /// `uses:` inside a heredoc or a `|` body is not evidence.
-    fn step_value(self) -> Option<StepValue<'a>> {
-        if self.is_inert() {
-            return None;
-        }
-        let key = self.key_text();
-        if let Some(rest) = key.strip_prefix("run:") {
-            let command = rest.trim();
-            let is_block = command.starts_with('|') || command.starts_with('>');
-            return (!is_block).then_some(StepValue::Run(command));
-        }
-        key.strip_prefix("uses:")
-            .map(|action| StepValue::Uses(action.trim()))
-    }
-
-    /// Returns whether the line opens a block scalar, so later indented lines
-    /// are its body and not workflow keys.
-    pub(super) fn opens_block_scalar(self) -> bool {
-        self.key_text().split_once(':').is_some_and(|(_, value)| {
-            let trimmed = value.trim();
-            trimmed.starts_with('|') || trimmed.starts_with('>')
-        })
-    }
-
-    /// Returns the indent of the mapping key on this line.
-    ///
-    /// On a step's `- ` line the key starts two columns after the hyphen, so a
-    /// block scalar's body must be indented past the key, not past the hyphen.
-    pub(super) fn key_indent(self) -> usize {
-        if self.starts_step() {
-            self.indent() + 2
-        } else {
-            self.indent()
-        }
-    }
-}
-
-/// Records the executable value of one step line, if it holds one.
-fn record_line(line: Text<'_>, commands: &mut Vec<String>, uses: &mut Vec<String>) {
-    match line.step_value() {
-        Some(StepValue::Run(command)) => commands.push(command.to_owned()),
-        Some(StepValue::Uses(action)) => uses.push(action.to_owned()),
-        None => {}
-    }
-}
-
-/// Returns whether a condition is exactly true, so the step always runs.
-///
-/// Everything else — `false`, a compound expression, a context check — can keep
-/// the step from running, so a proof step carrying one is not evidence.
-fn is_true(condition: &str) -> bool {
-    let value = condition
-        .trim()
-        .strip_prefix("if:")
-        .unwrap_or(condition)
-        .trim()
-        .trim_matches(['"', '\'']);
-    matches!(value, "true" | "${{ true }}")
-}
-
-/// A step key whose value names something the workflow would execute.
-enum StepValue<'a> {
-    /// A `run:` command. A block scalar is not a one-line command.
-    Run(&'a str),
-    /// A `uses:` action reference.
-    Uses(&'a str),
-}
-
-/// Returns whether a condition can keep what it guards from running.
-///
-/// Only an absent condition or exactly `true` lets it run; a compound
-/// expression or a context check fails closed.
-fn blocks(key: &str) -> bool { key.starts_with("if:") && !is_true(key) }
-
-/// Returns whether a job-level key stops the job from producing evidence.
-///
-/// A condition that is not exactly true, or a `continue-on-error` that is not
-/// exactly false, both mean a failed proof would still read as a passing run.
-pub(super) fn stops_the_job(key: &str) -> bool { blocks(key) || tolerates_failure(key) }
-
-/// Returns whether a field tolerates failure, so a failed proof still passes.
-///
-/// `continue-on-error: true` keeps the step or job green when the verifier
-/// fails, which hides a broken proof exactly as a skipped step does. An absent
-/// value, or an explicit `false`, runs normally.
-fn tolerates_failure(key: &str) -> bool {
-    let Some(setting) = key.strip_prefix("continue-on-error:") else {
-        return false;
-    };
-    let bare = setting.trim().trim_matches(['"', '\'']);
-    // Only an explicit false is safe; anything else fails closed.
-    !matches!(bare, "false" | "${{ false }}")
 }
 
 /// One workflow step: its `- ` line and every deeper line that belongs to it.
@@ -160,43 +68,56 @@ impl<'a> Step<'a> {
     ///
     /// A step that ignores failure is no evidence either: the proof could fail
     /// and the run would still be green. Only the step's direct fields are
-    /// judged, so an `if: false` inside a block-scalar body or a nested mapping
-    /// is data, not a condition.
+    /// judged, so an `if: false` inside a block body or nested mapping is data,
+    /// not a condition.
     pub(super) fn executes(&self) -> bool {
         !self
             .direct_fields()
             .iter()
-            .any(|line| stops_the_job(line.key_text()))
+            .any(|field| field.stops_execution())
     }
 
     /// Records the step's `run:` and `uses:` values from its direct fields.
     ///
     /// Only a direct field of the step mapping counts. A value nested under a
     /// sibling key such as `env:` is data the step passes to a command, never a
-    /// command itself, so `env: { run: make verus }` is not evidence.
-    pub(super) fn record_into(&self, commands: &mut Vec<String>, uses: &mut Vec<String>) {
-        for line in self.direct_fields() {
-            record_line(line, commands, uses);
+    /// command itself, so `env: { run: make verus }` is not evidence. A `run:`
+    /// is recorded only when the step's effective shell executes its script;
+    /// `uses:` steps are unaffected by `defaults.run.shell`.
+    pub(super) fn record_into(
+        &self,
+        inherited: ShellSetting<'a>,
+        commands: &mut Vec<String>,
+        uses: &mut Vec<String>,
+    ) {
+        let fields = self.direct_fields();
+        let shell_executes = step_shell(&fields, inherited).executes();
+        for field in fields {
+            if field.key == "run" {
+                record_run(field, shell_executes, commands);
+            } else if field.key == "uses" {
+                record_uses(field, uses);
+            }
         }
     }
 
-    /// Returns the step's own mapping lines, without block bodies or nested keys.
+    /// Returns the step's own mapping fields, without block bodies or nested keys.
     ///
     /// A block body runs until the indentation returns to its key, so a line
     /// deeper than the open scalar is data, not a field. Inert lines are
     /// skipped, and only the `- ` line's own fields or a key at the step
     /// mapping's indent count.
-    fn direct_fields(&self) -> Vec<Text<'a>> {
-        let mut scalar: Option<usize> = None;
+    fn direct_fields(&self) -> Vec<Field<'a>> {
+        let mut yaml = crate::workflow_yaml::Scanner::new();
         let mut fields = Vec::new();
         for line in &self.lines {
-            let is_body = scalar.is_some_and(|open| line.indent() > open);
-            if line.is_inert() || is_body {
+            let Some(parsed) = yaml.scan(line.0) else {
                 continue;
-            }
-            scalar = line.opens_block_scalar().then_some(line.key_indent());
-            if self.is_direct_field(*line) {
-                fields.push(*line);
+            };
+            if self.is_direct_field(*line)
+                && let Some(field) = parsed.field
+            {
+                fields.push(field);
             }
         }
         fields
@@ -212,9 +133,23 @@ impl<'a> Step<'a> {
     }
 }
 
-/// Returns whether the line lies inside an open block scalar's body.
-pub(super) fn is_scalar_body(line: Text<'_>, scalar: Option<usize>) -> bool {
-    scalar.is_some_and(|open| line.indent() > open)
+/// Records a step's `run:` command when its shell executes a non-empty scalar.
+fn record_run(field: Field<'_>, shell_executes: bool, commands: &mut Vec<String>) {
+    if shell_executes && is_inline_scalar(field) {
+        commands.push(unquote(field.value).to_owned());
+    }
+}
+
+/// Records a step's `uses:` reference unless its value is a block scalar.
+fn record_uses(field: Field<'_>, uses: &mut Vec<String>) {
+    if !field.opens_block_scalar() {
+        uses.push(unquote(field.value).to_owned());
+    }
+}
+
+/// Returns whether a field carries a non-empty inline scalar value.
+fn is_inline_scalar(field: Field<'_>) -> bool {
+    !field.opens_block_scalar() && !field.value.is_empty()
 }
 
 /// Appends a line to the open step, if there is one.

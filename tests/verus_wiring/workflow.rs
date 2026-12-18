@@ -2,60 +2,52 @@
 //!
 //! It models the jobs and steps a workflow would execute, so a `name:` or a
 //! comment cannot stand in for a `run:` command. The step grammar lives in the
-//! step module; the path filters that decide whether a change triggers the
-//! workflow live in the path module.
+//! step module, the shared YAML field and scalar rules in the YAML module, and
+//! the effective-shell rules in the shell module; the path filters that decide
+//! whether a change triggers the workflow live in the path module.
 
 use crate::{
     paths::Trigger,
     reader::is_commit_revision,
     shell::Command,
-    workflow_step::{Step, Text, hold, is_scalar_body, stops_the_job},
+    workflow_shell::{ShellSetting, defaults_shell},
+    workflow_step::{Step, Text, hold},
+    workflow_yaml::{JOB_FIELD_INDENT, Scanned, Scanner},
 };
 
-/// One workflow job: its `if:` and the steps it runs.
+/// One workflow job: its buffered lines.
 ///
 /// The job is buffered because GitHub accepts a job's `if:` after its `steps:`,
 /// where a streaming reader would already have credited every step.
 struct Job<'a> {
-    /// Every line of the job body, the key line first.
-    lines: Vec<Text<'a>>,
+    /// Every structural line of the job body, raw and in order.
+    lines: Vec<&'a str>,
 }
 
 impl<'a> Job<'a> {
     /// Starts a job at its two-space key line.
-    fn new(first: Text<'a>) -> Self { Self { lines: vec![first] } }
-
-    /// Returns whether the line belongs to this job rather than starting one.
-    ///
-    /// A blank or comment-only line changes nothing, so it must not end the
-    /// job: a step's `if:` on the far side of one still conditions that step.
-    fn accepts(line: Text<'a>) -> bool {
-        line.is_inert() || line.starts_step() || line.indent() > 2
-    }
+    fn new(first: &'a str) -> Self { Self { lines: vec![first] } }
 
     /// Adds a line of the job body.
-    fn push(&mut self, line: Text<'a>) { self.lines.push(line); }
+    fn push(&mut self, line: &'a str) { self.lines.push(line); }
 
     /// Returns whether the job's own condition lets it run.
     ///
-    /// Only lines outside every step are considered: an `if:` inside a step
-    /// conditions that step, which its own `executes` judges.
+    /// Only direct job fields are considered: a nested `env:` mapping or a
+    /// block-scalar body is data, even when it contains `if:` or
+    /// `continue-on-error:`. Direct fields sit at [`JOB_FIELD_INDENT`] and are
+    /// not step lines.
     fn executes(&self) -> bool {
-        let mut step_indent: Option<usize> = None;
-        let mut scalar: Option<usize> = None;
-        for line in &self.lines {
-            // Inert lines end no step; block-scalar bodies are data, so neither a
-            // step-like line nor an `if:` inside them conditions the job.
-            if line.is_inert() || is_scalar_body(*line, scalar) {
+        let mut scanner = Scanner::new();
+        for raw in &self.lines {
+            let Some(line) = scanner.scan(raw) else {
                 continue;
-            }
-            scalar = line.opens_block_scalar().then_some(line.key_indent());
-            if line.starts_step() {
-                step_indent = Some(line.indent());
+            };
+            let Some(field) = line.field else {
                 continue;
-            }
-            step_indent = step_indent.filter(|open| line.indent() > *open);
-            if step_indent.is_none() && stops_the_job(line.key_text()) {
+            };
+            let is_direct_field = line.indent == JOB_FIELD_INDENT && !line.starts_step;
+            if is_direct_field && field.stops_execution() {
                 return false;
             }
         }
@@ -63,10 +55,21 @@ impl<'a> Job<'a> {
     }
 
     /// Records the values of every step that executes.
-    fn record_into(&self, commands: &mut Vec<String>, uses: &mut Vec<String>) {
+    ///
+    /// The job's own `defaults.run.shell`, when present, overrides the
+    /// workflow default for every step in this job; a step's own `shell:` still
+    /// overrides both.
+    fn record_into(
+        &self,
+        workflow_shell: ShellSetting<'a>,
+        commands: &mut Vec<String>,
+        uses: &mut Vec<String>,
+    ) {
+        let job_shell = defaults_shell(&self.lines, JOB_FIELD_INDENT)
+            .map_or(workflow_shell, ShellSetting::Explicit);
         for step in self.steps() {
             if step.executes() {
-                step.record_into(commands, uses);
+                step.record_into(job_shell, commands, uses);
             }
         }
     }
@@ -75,138 +78,166 @@ impl<'a> Job<'a> {
     ///
     /// A list item elsewhere in the job, such as a matrix entry under
     /// `strategy:`, is data rather than a step, so only items in the direct
-    /// `steps:` block count.
+    /// `steps:` block count. The scanner skips block-scalar bodies and quoted
+    /// multi-line values, so text inside them cannot look like a step.
     fn steps(&self) -> Vec<Step<'a>> {
-        let mut scan = StepScan::new();
-        for line in &self.lines {
-            scan.push(*line);
+        let mut scanner = Scanner::new();
+        let mut scan = StepScan::default();
+        for raw in &self.lines {
+            if let Some(line) = scanner.scan(raw) {
+                scan.feed(line, raw);
+            }
         }
         scan.finish()
     }
 }
 
-/// The scan state while collecting a job's direct `steps:` entries.
-///
-/// Keeping the state in one value lets each rule — leaving the block, opening
-/// it, or starting a step — be a small method rather than one dense loop.
+/// Accumulates the steps of a job's direct `steps:` sequence.
+#[derive(Default)]
 struct StepScan<'a> {
-    /// The completed steps, in order.
+    /// Completed steps, in order.
     steps: Vec<Step<'a>>,
-    /// The step currently collecting lines, if any.
+    /// The step currently accepting continuation lines.
     current: Option<Step<'a>>,
-    /// The indent of an open block scalar's key, if one is open.
-    scalar: Option<usize>,
-    /// The indent of the steps sequence once its first item is seen.
-    step_indent: Option<usize>,
-    /// Whether the scan is inside the direct `steps:` block.
+    /// Whether the direct `steps:` block is open.
     in_steps: bool,
+    /// The indentation of the current sequence's `- ` markers.
+    step_indent: Option<usize>,
 }
 
 impl<'a> StepScan<'a> {
-    /// The indent of a job's direct field keys and the `steps:` key.
-    const JOB_FIELD_INDENT: usize = 4;
-
-    /// Starts an empty scan.
-    fn new() -> Self {
-        Self {
-            steps: Vec::new(),
-            current: None,
-            scalar: None,
-            step_indent: None,
-            in_steps: false,
-        }
-    }
-
-    /// Consumes one job-body line.
-    fn push(&mut self, line: Text<'a>) {
-        // A block scalar's body is data even when it looks like a step header,
-        // so it stays inside the current step rather than starting one. Inert
-        // lines keep their position in a step or scalar.
-        if line.is_inert() || is_scalar_body(line, self.scalar) {
-            hold(&mut self.current, line);
+    /// Advances by one structural line of the job.
+    fn feed(&mut self, line: Scanned<'a>, raw: &'a str) {
+        if line.indent <= JOB_FIELD_INDENT && !line.starts_step {
+            self.leave_or_open(line);
             return;
-        }
-        self.scalar = line.opens_block_scalar().then_some(line.key_indent());
-        if self.leaves_steps(line) {
-            self.end_steps();
         }
         if !self.in_steps {
-            self.enter_steps(line);
             return;
         }
-        self.record_step_line(line);
+        self.accept_step_line(line, raw);
     }
 
-    /// Returns whether the line closes the open `steps:` block.
-    fn leaves_steps(&self, line: Text<'_>) -> bool {
-        if !self.in_steps || line.starts_step() {
-            return false;
+    /// Handles a job-level field that opens or closes the `steps:` block.
+    fn leave_or_open(&mut self, line: Scanned<'_>) {
+        if is_steps_field(line) {
+            self.in_steps = true;
+        } else {
+            self.in_steps = false;
+            self.flush();
         }
-        line.indent() <= Self::JOB_FIELD_INDENT
-    }
-
-    /// Closes the open `steps:` block and flushes its last step.
-    fn end_steps(&mut self) {
-        self.steps.extend(self.current.take());
-        self.in_steps = false;
         self.step_indent = None;
     }
 
-    /// Opens the `steps:` block when the line is its direct key.
-    fn enter_steps(&mut self, line: Text<'_>) {
-        if line.indent() != Self::JOB_FIELD_INDENT {
-            return;
-        }
-        self.in_steps = line.key_text().starts_with("steps:");
-    }
-
-    /// Adds a line inside the `steps:` block to its step or starts a new one.
-    fn record_step_line(&mut self, line: Text<'a>) {
-        if self.current.as_ref().is_some_and(|step| step.accepts(line)) {
-            hold(&mut self.current, line);
-        } else if self.starts_step_at(line) {
-            self.step_indent = Some(line.indent());
-            self.steps.extend(self.current.take());
-            self.current = Some(Step::new(line));
+    /// Folds one line inside the `steps:` block into the current step.
+    fn accept_step_line(&mut self, line: Scanned<'a>, raw: &'a str) {
+        let text = Text(raw);
+        let starts_at_level =
+            line.starts_step && self.step_indent.is_none_or(|open| open == line.indent);
+        if starts_at_level {
+            self.step_indent = Some(line.indent);
+            self.flush();
+            self.current = Some(Step::new(text));
+        } else if self.current.as_ref().is_some_and(|step| step.accepts(text)) {
+            hold(&mut self.current, text);
         } else {
-            self.steps.extend(self.current.take());
+            self.flush();
         }
     }
 
-    /// Returns whether the line starts a step at the sequence's indent.
-    fn starts_step_at(&self, line: Text<'_>) -> bool {
-        if !line.starts_step() {
-            return false;
-        }
-        self.step_indent.is_none_or(|open| open == line.indent())
-    }
+    /// Completes the current step, if any.
+    fn flush(&mut self) { self.steps.extend(self.current.take()); }
 
-    /// Returns the collected steps, flushing the last open step.
+    /// Returns the collected steps.
     fn finish(mut self) -> Vec<Step<'a>> {
-        self.steps.extend(self.current.take());
+        self.flush();
         self.steps
     }
 }
 
-/// Returns the workflow's jobs, in order.
+/// Returns the workflow's jobs, in order, from the top-level `jobs:` mapping.
 ///
-/// A two-space key that is not a step opens a job; anything else is
-/// workflow-level text, which runs nothing.
+/// A two-space key opens a job only while the top-level `jobs:` mapping is
+/// open. Another top-level key closes it, and the scanner skips block-scalar
+/// bodies and quoted multi-line values, so environment text or comments cannot
+/// start a fake job or contribute a step.
 fn jobs(text: &str) -> Vec<Job<'_>> {
-    let mut jobs = Vec::new();
-    let mut current: Option<Job<'_>> = None;
+    let mut scanner = Scanner::new();
+    let mut scan = JobsScan::default();
     for raw in text.lines() {
-        let line = Text(raw);
-        match &mut current {
-            Some(held) if Job::accepts(line) => held.push(line),
-            held => {
-                jobs.extend(held.take());
-                current = (line.indent() == 2 && !line.starts_step()).then(|| Job::new(line));
-            }
+        if let Some(line) = scanner.scan(raw) {
+            scan.feed(line, raw);
         }
     }
-    jobs.extend(current);
-    jobs
+    scan.finish()
+}
+
+/// Accumulates jobs while the top-level `jobs:` mapping is open.
+#[derive(Default)]
+struct JobsScan<'a> {
+    /// Completed jobs, in order.
+    jobs: Vec<Job<'a>>,
+    /// The job currently accepting body lines.
+    current: Option<Job<'a>>,
+    /// Whether the top-level `jobs:` mapping is open.
+    in_jobs: bool,
+}
+
+impl<'a> JobsScan<'a> {
+    /// Advances by one structural workflow line.
+    fn feed(&mut self, line: Scanned<'a>, raw: &'a str) {
+        if is_top_level_field(line) {
+            self.leave_jobs(line);
+        } else if self.in_jobs {
+            self.accept_job_line(line, raw);
+        }
+    }
+
+    /// Closes the open job and decides whether the new top-level key opens jobs.
+    fn leave_jobs(&mut self, line: Scanned<'_>) {
+        self.close_job();
+        self.in_jobs = line.field.is_some_and(|field| field.key == "jobs");
+    }
+
+    /// Opens a job at a two-space key or extends the current job body.
+    fn accept_job_line(&mut self, line: Scanned<'a>, raw: &'a str) {
+        if opens_job(line) {
+            self.close_job();
+            self.current = Some(Job::new(raw));
+        } else if line.indent > 2 {
+            self.push_line(raw);
+        }
+    }
+
+    /// Adds a line to the open job, if any.
+    fn push_line(&mut self, raw: &'a str) {
+        if let Some(job) = self.current.as_mut() {
+            job.push(raw);
+        }
+    }
+
+    /// Moves the open job, if any, into the completed list.
+    fn close_job(&mut self) { self.jobs.extend(self.current.take()); }
+
+    /// Returns the collected jobs.
+    fn finish(mut self) -> Vec<Job<'a>> {
+        self.close_job();
+        self.jobs
+    }
+}
+
+/// Returns whether `line` is a top-level mapping field rather than a sequence item.
+fn is_top_level_field(line: Scanned<'_>) -> bool { line.indent == 0 && !line.starts_step }
+
+/// Returns whether `line` opens a job under the top-level `jobs:` mapping.
+fn opens_job(line: Scanned<'_>) -> bool { line.indent == 2 && is_job_key(line) }
+
+/// Returns whether `line` is a non-sequence line carrying a mapping field.
+fn is_job_key(line: Scanned<'_>) -> bool { !line.starts_step && line.field.is_some() }
+
+/// Returns whether a scanned line at job-field indent opens a direct `steps:`.
+fn is_steps_field(line: Scanned<'_>) -> bool {
+    line.indent == JOB_FIELD_INDENT && line.field.is_some_and(|field| field.key == "steps")
 }
 
 /// A GitHub Actions workflow, read as steps rather than as text.
@@ -224,13 +255,17 @@ impl Workflow {
     ///
     /// Only `run:` and `uses:` values of a step that executes are collected. A
     /// step's `name:`, a comment, or a `run:` embedded in a block-scalar body is
-    /// never a command, so none of them proves the proof runs.
+    /// never a command, so none of them proves the proof runs. A `run:` is
+    /// collected only when its effective shell actually executes the script.
     pub fn new(text: String) -> Self {
+        let all_lines: Vec<&str> = text.lines().collect();
+        let workflow_shell =
+            defaults_shell(&all_lines, 0).map_or(ShellSetting::Default, ShellSetting::Explicit);
         let mut commands = Vec::new();
         let mut uses = Vec::new();
         for job in jobs(&text) {
             if job.executes() {
-                job.record_into(&mut commands, &mut uses);
+                job.record_into(workflow_shell, &mut commands, &mut uses);
             }
         }
         Self {

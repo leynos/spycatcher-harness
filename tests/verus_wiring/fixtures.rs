@@ -21,6 +21,12 @@ mod filter_cases;
 #[path = "make_cases.rs"]
 mod make_cases;
 
+#[path = "make_guard_cases.rs"]
+mod make_guard_cases;
+
+#[path = "workflow_guard_cases.rs"]
+mod workflow_guard_cases;
+
 #[path = "good.rs"]
 mod good;
 

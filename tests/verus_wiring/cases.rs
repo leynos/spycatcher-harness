@@ -364,6 +364,27 @@ use super::{
     ),
     "never runs `make verus`"
 )]
+#[case::make_ignore_errors_hides_the_proof_failure(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make verus -i\n"),
+    "never runs `make verus`"
+)]
+#[case::make_long_ignore_errors_hides_the_proof_failure(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - run: make verus --ignore-errors\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::makeflags_ignore_errors_hides_the_proof_failure(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - run: MAKEFLAGS=-i make verus\n"
+    ),
+    "never runs `make verus`"
+)]
 fn the_validator_rejects_neutered_wiring(
     #[case] makefile: String,
     #[case] workflow: String,

@@ -10,10 +10,15 @@
 ///
 /// Each `--flag` must be followed by its value, so a line that only mentions a
 /// path in a comment supplies no proof file. A shell comment is removed before
-/// the flags are read, so `# --proof-file ...` cannot stand in for the flag.
+/// the flags are read, so `# --proof-file ...` cannot stand in for the flag. A
+/// shell control operator makes the flags one command among several, so they
+/// are not read as the proof file of a single `verus run`.
 pub fn proof_file_argument(flags: &str) -> Option<String> {
     let visible = without_shell_comment(flags);
     let words = words(visible);
+    if words.iter().any(|word| word.has_separator()) {
+        return None;
+    }
     let positions: Vec<usize> = words
         .iter()
         .enumerate()
@@ -36,11 +41,15 @@ pub fn proof_file_argument(flags: &str) -> Option<String> {
 /// is not evidence that the CLI runs, and neither is a call asking for
 /// `--help`. The tool source must come from the pinned `$(PROVER_TOOLS_SOURCE)`
 /// variable through `--from`, optionally quoted, so a command that runs an
-/// unpinned or unnamed source is rejected too. A shell comment is removed
-/// before the words are read, so an escaped Make hash cannot hide the rest of
-/// the command from this check.
+/// unpinned or unnamed source is rejected too. A shell comment in this prefix
+/// would swallow the proof subcommand that follows it in the recipe, so a
+/// command carrying one is rejected rather than trimmed; a quoted literal hash
+/// is not a comment and stays accepted.
 pub fn invokes_prover_tools(command: &str) -> bool {
     let visible = without_shell_comment(command);
+    if visible != command {
+        return false;
+    }
     let words = words(visible);
     if words.iter().any(|word| word.has_separator()) {
         return false;

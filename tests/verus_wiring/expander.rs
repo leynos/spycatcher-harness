@@ -9,10 +9,10 @@ use crate::makefile_text::Text;
 
 /// Expands Make variable references against the bindings in force.
 ///
-/// An unknown variable or a reference in a cycle is left as written, so the
-/// recipe guard keeps failing closed on what it cannot resolve. A variable set
-/// by a shell `!=` assignment has an unknown value, so any expansion that uses
-/// it is unknown rather than guessed.
+/// An undefined variable expands to empty text, as Make does. A reference in a
+/// cycle is left as written, so the recipe guard keeps failing closed on what
+/// it cannot resolve. A variable set by a shell `!=` assignment has an unknown
+/// value, so any expansion that uses it is unknown rather than guessed.
 /// `$(PROVER_TOOLS_SOURCE)` stays symbolic only while it holds a pinned
 /// commit, so the pin check still sees the source reference and an immediate
 /// assignment made before a pin is defined fails closed.
@@ -29,7 +29,8 @@ enum Resolution {
     Known(String),
     /// The variable came from a shell command, so its value is unknown.
     Unknown,
-    /// No value can be resolved, so the reference stays as written.
+    /// No value can be resolved because of a cycle, so the reference stays as
+    /// written.
     Unresolved,
 }
 
@@ -73,6 +74,25 @@ impl<'a> Expander<'a> {
             rest = rest.get(ch.len_utf8()..).unwrap_or_default();
         }
         Some(out)
+    }
+
+    /// Returns every variable name referenced in `text`, without expanding it.
+    ///
+    /// The target-specific override check uses this to learn which variables a
+    /// proof command reads, so a target assignment to any of them is caught.
+    pub(super) fn referenced_names(text: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut rest = text;
+        while let Some(at) = rest.find('$') {
+            let from = rest.get(at..).unwrap_or_default();
+            if let Some((name, consumed)) = Text(from).variable_reference() {
+                names.push(name);
+                rest = from.get(consumed..).unwrap_or_default();
+            } else {
+                rest = from.get(1..).unwrap_or_default();
+            }
+        }
+        names
     }
 
     /// Returns the replacement for a variable reference at the start of `rest`.
@@ -134,7 +154,7 @@ impl<'a> Expander<'a> {
             return Resolution::Unresolved;
         }
         let Some(binding) = self.variables.iter().find(|binding| binding.name == name) else {
-            return Resolution::Unresolved;
+            return Resolution::Known(String::new());
         };
         if binding.flavour == Flavour::Simple {
             return binding
@@ -152,11 +172,16 @@ impl<'a> Expander<'a> {
     }
 }
 
-/// Returns the pinned commit revision from a `git+...@revision` source.
+/// The repository a pinned prover-tools source must name.
+const PROVER_TOOLS_REPOSITORY: &str = "git+https://github.com/leynos/rust-prover-tools@";
+
+/// Returns the pinned commit revision from the canonical prover-tools source.
 ///
-/// A branch, tag, or shortened hash cannot be checked against a fixed commit,
-/// so anything other than a full commit hash is reported as `None`.
+/// The source must name `leynos/rust-prover-tools`; a full commit hash from
+/// another repository is not a pin of this tool. A branch, tag, or shortened
+/// hash cannot be checked against a fixed commit either, so anything other than
+/// a full commit hash is reported as `None`.
 pub(super) fn pinned_revision(source: &str) -> Option<&str> {
-    let revision = source.split_once('@')?.1.trim();
+    let revision = source.strip_prefix(PROVER_TOOLS_REPOSITORY)?.trim();
     is_commit_revision(revision).then_some(revision)
 }

@@ -61,12 +61,56 @@ fn make_command() -> Command {
     command
 }
 
+/// Returns the `PROVER_TOOLS=path` argument for a Make invocation.
+///
+/// The Make recipe expands `PROVER_TOOLS` unquoted into a shell command, so a
+/// path containing whitespace would be split into several words. That narrow
+/// serving boundary rejects such a fixture with a clear error; direct-spawn
+/// callers keep supporting it.
+fn prover_tools_arg(fake: &fake_program::FakeProgram) -> io::Result<String> {
+    let path = fake.path().as_str();
+    if path.chars().any(char::is_whitespace) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("PROVER_TOOLS stand-in path contains whitespace: {path}"),
+        ));
+    }
+    Ok(format!("PROVER_TOOLS={path}"))
+}
+
 /// Runs a real Makefile target with `fake` standing in for `prover-tools`.
 fn run_target(target: &str, fake: &fake_program::FakeProgram) -> io::Result<Output> {
     make_command()
         .arg(target)
-        .arg(format!("PROVER_TOOLS={}", fake.path().as_str()))
+        .arg(prover_tools_arg(fake)?)
         .output()
+}
+
+/// Reads the real Makefile text for a test that derives expectations from it.
+fn read_makefile() -> io::Result<String> {
+    let root = cap_std::fs::Dir::open_ambient_dir(
+        env!("CARGO_MANIFEST_DIR"),
+        cap_std::ambient_authority(),
+    )?;
+    root.read_to_string("Makefile")
+}
+
+/// Returns the pinned `PROVER_TOOLS_SOURCE` value as the real Makefile defines it.
+fn pinned_source() -> io::Result<String> {
+    let text = read_makefile()?;
+    super::reader::Makefile::new(&text)
+        .variable("PROVER_TOOLS_SOURCE")
+        .ok_or_else(|| io::Error::other("Makefile defines no PROVER_TOOLS_SOURCE"))
+}
+
+/// Checks that an option made `make verus` ignore a failed prover.
+#[track_caller]
+fn assert_hidden_failure(output: &Output, invocation: &str) {
+    assert!(
+        output.status.success(),
+        "`{invocation}` should hide the failed prover: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// Checks that a successful target made exactly the expected prover calls.
@@ -156,32 +200,30 @@ fn make_verus_expands_the_real_prover_tools_command() -> io::Result<()> {
         },
     );
     let output = make_command().arg("verus").env("PATH", path).output()?;
-    assert_calls(
-        &output,
+    let source = pinned_source()?;
+    let expected = [
+        "tool",
+        "run",
+        "--python",
+        "3.14",
+        "--from",
+        source.as_str(),
+        "prover-tools",
         "verus",
-        &[
-            "tool",
-            "run",
-            "--python",
-            "3.14",
-            "--from",
-            "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
-            "prover-tools",
-            "verus",
-            "install",
-            "tool",
-            "run",
-            "--python",
-            "3.14",
-            "--from",
-            "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
-            "prover-tools",
-            "verus",
-            "run",
-            "--proof-file",
-            "verus/smoke/main.rs",
-        ],
-    );
+        "install",
+        "tool",
+        "run",
+        "--python",
+        "3.14",
+        "--from",
+        source.as_str(),
+        "prover-tools",
+        "verus",
+        "run",
+        "--proof-file",
+        "verus/smoke/main.rs",
+    ];
+    assert_calls(&output, "verus", &expected);
     Ok(())
 }
 
@@ -191,6 +233,33 @@ fn make_verus_fails_when_the_prover_fails() -> io::Result<()> {
     let fake = fake_program::create_fake_program("verus-failing-run", FAILING_RUN_SCRIPT)?;
     let output = run_target("verus", &fake)?;
     assert_verus_failed(&output);
+    Ok(())
+}
+
+/// Options that ignore a failed recipe make `make verus` exit successfully.
+///
+/// This proves why the wiring contract rejects `-i`, `--ignore-errors` and a
+/// `MAKEFLAGS=-i` assignment: with a failing prover, plain `make verus` fails
+/// (covered above), while these options turn the same failure green.
+#[test]
+fn make_verus_ignore_options_hide_a_failed_prover() -> io::Result<()> {
+    let fake = fake_program::create_fake_program("verus-ignored-failure", FAILING_RUN_SCRIPT)?;
+    let plain = run_target("verus", &fake)?;
+    assert_verus_failed(&plain);
+    let tools = prover_tools_arg(&fake)?;
+    let ignored = make_command().args(["verus", "-i"]).arg(&tools).output()?;
+    assert_hidden_failure(&ignored, "make verus -i");
+    let flags_ignored = make_command()
+        .args(["verus", "--ignore-errors"])
+        .arg(&tools)
+        .output()?;
+    assert_hidden_failure(&flags_ignored, "make verus --ignore-errors");
+    let env_ignored = make_command()
+        .arg("verus")
+        .arg(&tools)
+        .env("MAKEFLAGS", "-i")
+        .output()?;
+    assert_hidden_failure(&env_ignored, "MAKEFLAGS=-i make verus");
     Ok(())
 }
 

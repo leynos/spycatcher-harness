@@ -3,16 +3,25 @@
 //! A step's `run:` value is a shell command, and what it does depends on how the
 //! shell splits and chains it. These types model that: a command only counts as
 //! making the target when nothing before `make` is another command, when no
-//! option suppresses execution, and when no operator chains a second command
-//! whose failure the first line masks.
+//! option suppresses execution or ignores failures, and when no operator chains
+//! a second command whose failure the first line masks.
 
-/// Returns whether a word is a long Make option that suppresses execution.
+/// Returns whether `name` is a long option with the given full spelling.
 ///
 /// GNU Make accepts unambiguous abbreviations of long options, so `--dry`,
 /// `--dr`, `--just` and `--tou` suppress just as their full spellings do. A
 /// prefix that Make would reject as ambiguous also stops the target from
-/// running, so every non-empty prefix of a suppressing option is treated as
-/// suppressing: either way the proof does not run.
+/// running, so every non-empty prefix of an option name is treated as that
+/// option: either way the proof does not run as expected.
+fn long_option_is(word: &str, full: &str) -> bool {
+    let Some(name) = word.strip_prefix("--") else {
+        return false;
+    };
+    let full_name = full.strip_prefix("--").unwrap_or(full);
+    !name.is_empty() && full_name.starts_with(name)
+}
+
+/// Returns whether a word is a long Make option that suppresses execution.
 fn long_option_suppresses(word: &str) -> bool {
     const FULL: [&str; 5] = [
         "--just-print",
@@ -21,18 +30,27 @@ fn long_option_suppresses(word: &str) -> bool {
         "--question",
         "--touch",
     ];
-    if FULL.contains(&word) {
-        return true;
-    }
-    let Some(name) = word.strip_prefix("--") else {
-        return false;
-    };
-    !name.is_empty()
-        && FULL.iter().any(|option| {
-            option
-                .strip_prefix("--")
-                .is_some_and(|full| full.starts_with(name))
-        })
+    FULL.iter().any(|option| long_option_is(word, option))
+}
+
+/// Returns whether a word is a long Make option that ignores recipe failures.
+fn long_option_ignores_failures(word: &str) -> bool { long_option_is(word, "--ignore-errors") }
+
+/// Returns whether a word is a long Make option that prints help or version.
+fn long_option_asks_for_help(word: &str) -> bool {
+    long_option_is(word, "--help") || long_option_is(word, "--version")
+}
+
+/// Returns whether a word is a long Make option that preserves execution.
+///
+/// Only options known to leave the target running are accepted. Anything else,
+/// including `--help`, `--version`, `--ignore-errors` and options this reader
+/// does not model, fails closed.
+fn long_option_preserves_execution(word: &str) -> bool {
+    matches!(word, "--silent" | "--quiet" | "--no-print-directory")
+        || word
+            .strip_prefix("--jobs=")
+            .is_some_and(|jobs| !jobs.is_empty() && jobs.chars().all(|ch| ch.is_ascii_digit()))
 }
 
 /// One whitespace-delimited word of a shell command.
@@ -48,7 +66,19 @@ impl Word<'_> {
     }
 
     /// Returns whether the word may precede a command without being the command.
+    ///
+    /// A shell `NAME=value` assignment or a leading option may precede `make`;
+    /// unsafe options are rejected separately, so this only classifies the
+    /// word's position.
     fn is_prefix(self) -> bool { self.0.starts_with('-') || self.is_assignment() }
+
+    /// Returns whether a short-option cluster carries any of `letters`.
+    fn short_cluster_has(self, wanted: &[char]) -> bool {
+        self.0
+            .strip_prefix('-')
+            .filter(|flags| !flags.starts_with('-'))
+            .is_some_and(|flags| flags.chars().any(|letter| wanted.contains(&letter)))
+    }
 
     /// Returns whether the word is a Make option that only prints the recipe.
     ///
@@ -58,27 +88,47 @@ impl Word<'_> {
     /// suppress just as surely as `-n` alone: every letter of a short-option
     /// cluster counts.
     fn suppresses_execution(self) -> bool {
-        if long_option_suppresses(self.0) {
-            return true;
-        }
-        // A short cluster such as `-sn` holds `s` (silent) and `n` (dry run);
-        // only `n`, `q` and `t` stop execution, so every letter is inspected.
-        self.0
-            .strip_prefix('-')
-            .filter(|flags| !flags.starts_with('-'))
-            .is_some_and(|flags| {
-                flags
-                    .chars()
-                    .any(|letter| matches!(letter, 'n' | 'q' | 't'))
-            })
+        long_option_suppresses(self.0) || self.short_cluster_has(&['n', 'q', 't'])
     }
 
-    /// Returns whether a shell `MAKEFLAGS=` assignment suppresses execution.
+    /// Returns whether the word is a Make option that ignores recipe failures.
     ///
-    /// `MAKEFLAGS=-n make verus` switches Make into dry-run mode before it
-    /// reads its arguments, so the assignment suppresses the proof just as a
-    /// command-line `-n` does.
-    fn sets_suppressing_flags(self) -> bool {
+    /// `-i` and `--ignore-errors` let a failed proof leave Make green, so they
+    /// remove the evidence the workflow is meant to provide. Bundled short
+    /// options such as `-ki` are rejected the same way.
+    fn ignores_failures(self) -> bool {
+        long_option_ignores_failures(self.0) || self.short_cluster_has(&['i'])
+    }
+
+    /// Returns whether the word asks Make for help or its version.
+    ///
+    /// Make prints usage or version text and exits without running the target,
+    /// so neither is proof execution. Bundled `-h` or `-v` is rejected too.
+    fn asks_for_help_or_version(self) -> bool {
+        long_option_asks_for_help(self.0) || self.short_cluster_has(&['h', 'v'])
+    }
+
+    /// Returns whether an option word preserves execution.
+    fn preserves_execution(self) -> bool {
+        self.0 == "-s"
+            || long_option_preserves_execution(self.0)
+            || self
+                .0
+                .strip_prefix("-j")
+                .is_some_and(|jobs| jobs.is_empty() || jobs.chars().all(|ch| ch.is_ascii_digit()))
+    }
+
+    /// Returns whether the word makes Make unsafe for proof evidence.
+    fn is_unsafe_option(self) -> bool {
+        self.suppresses_execution() || self.ignores_failures() || self.asks_for_help_or_version()
+    }
+
+    /// Returns whether a shell `MAKEFLAGS=` assignment masks the proof.
+    ///
+    /// `MAKEFLAGS=-n make verus` switches Make into dry-run mode before it reads
+    /// its arguments, and `MAKEFLAGS=-i` ignores a failed proof just as a
+    /// command-line option does, so every token is inspected.
+    fn sets_unsafe_flags(self) -> bool {
         let Some((name, value)) = self.0.split_once('=') else {
             return false;
         };
@@ -95,7 +145,7 @@ impl Word<'_> {
                 } else {
                     format!("-{cleaned}")
                 };
-                Word(&option).suppresses_execution()
+                Word(&option).is_unsafe_option()
             })
     }
 
@@ -141,13 +191,15 @@ impl<'a> Command<'a> {
     /// Returns whether the command invokes `make` on `target` as its own act.
     ///
     /// The words are compared, so `echo make verus` prints the call without
-    /// making it and does not count: every word before `make` must be an option
-    /// or a `NAME=value` assignment. A shell separator makes the call one
-    /// command among several, where `make verus || true` masks a failed proof,
-    /// so a line carrying one is not evidence either. `-n`, `--dry-run` and
-    /// their short-option clusters only print the recipe, so they do not count.
-    /// Quoted or escaped text is rejected because a quoted `"--dry-run"` would
-    /// otherwise be read as a word that does not look like an option.
+    /// making it and does not count: every word before `make` must be an
+    /// option or a `NAME=value` assignment. A shell separator makes the call
+    /// one command among several, where `make verus || true` masks a failed
+    /// proof, so a line carrying one is not evidence either. Only
+    /// execution-preserving trailing options are accepted; suppressing,
+    /// failure-ignoring, help, version and unmodelled options all stop the
+    /// target from suggesting a proof run. Quoted or escaped text is rejected
+    /// because a quoted `"--dry-run"` would otherwise be read as a word that
+    /// does not look like an option.
     pub fn invokes_make(self, target: &str) -> bool {
         if self.has_unmodelled_shell_syntax() {
             return false;
@@ -160,12 +212,20 @@ impl<'a> Command<'a> {
             return false;
         };
         let prefix_is_shell_free = words.iter().take(at).all(|word| word.is_prefix());
-        // `make verus -sn` and `make -sn verus` both suppress, so every word is
-        // inspected rather than only those after the target. A `MAKEFLAGS=-n`
-        // assignment before `make` suppresses it just as an option does.
-        let executes = !words
+        // `make verus -sn`, `make -sn verus`, and `MAKEFLAGS=-i` all remove
+        // evidence, so every word is inspected rather than only those after the
+        // target.
+        let has_unsafe_option = words
             .iter()
-            .any(|word| word.suppresses_execution() || word.sets_suppressing_flags());
-        prefix_is_shell_free && executes && words.get(at + 1).is_some_and(|next| next.0 == target)
+            .any(|word| word.is_unsafe_option() || word.sets_unsafe_flags());
+        let trailing_are_safe = words
+            .get(at.saturating_add(2)..)
+            .is_some_and(|trailing| trailing.iter().all(|word| word.preserves_execution()));
+        prefix_is_shell_free
+            && !has_unsafe_option
+            && trailing_are_safe
+            && words
+                .get(at.saturating_add(1))
+                .is_some_and(|next| next.0 == target)
     }
 }

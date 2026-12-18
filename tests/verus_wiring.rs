@@ -41,23 +41,18 @@ mod shell;
 mod targets;
 #[path = "verus_wiring/workflow.rs"]
 mod workflow;
+#[path = "verus_wiring/workflow_shell.rs"]
+mod workflow_shell;
 #[path = "verus_wiring/workflow_step.rs"]
 mod workflow_step;
+#[path = "verus_wiring/workflow_yaml.rs"]
+mod workflow_yaml;
 
-use filters::{covers, excludes};
+use filters::{Pattern, WATCHED_PATHS, excludes_after};
 use paths::Trigger;
 use reader::Makefile;
 use recipe::runs_prover;
 use workflow::Workflow;
-
-/// The repository-relative paths the workflow must watch: the proof files, the
-/// release pins, the Makefile that runs them, and the workflow itself.
-pub const WATCHED_PATHS: [&str; 4] = [
-    "'verus/**'",
-    "'tools/verus/**'",
-    "'Makefile'",
-    "'.github/workflows/proofs.yml'",
-];
 
 /// The result of a read, which the tests unwrap.
 type Read<T> = Result<T, Box<dyn Error>>;
@@ -156,28 +151,46 @@ fn workflow_installs_the_prover(wiring: &Wiring) -> Verdict {
     }
 }
 
+/// Requires no target-specific assignment to override a proof variable.
+///
+/// A target-specific binding such as `verus: PROVER_TOOLS = :` changes the
+/// command Make runs only for that target, so the top-level binding would
+/// still look correct while the proof is disabled. The reader does not model
+/// target-specific bindings, so any override of a proof variable is rejected.
+fn no_proof_variable_is_target_specific(wiring: &Wiring) -> Verdict {
+    wiring
+        .makefile
+        .proof_target_override()
+        .map_or(Ok(()), |conflict| {
+            Err(format!(
+                "a target-specific assignment overrides a proof variable: {conflict}"
+            ))
+        })
+}
+
 /// Requires a trigger's filters to be present and to cover every watched path.
 fn trigger_covers(trigger: Trigger, wiring: &Wiring) -> Verdict {
     let name = trigger.name();
-    let filters = wiring.workflow.paths(trigger);
-    if filters.is_empty() {
+    let entries = wiring.workflow.paths(trigger);
+    if entries.is_empty() {
         return Err(format!("the `{name}` trigger has no `paths:` filters"));
     }
-    if let Some(missing) = WATCHED_PATHS
-        .into_iter()
-        .find(|wanted| !filters.iter().any(|filter| covers(filter, wanted)))
-    {
+    let patterns: Vec<Pattern<'_>> = entries.into_iter().map(Pattern::new).collect();
+    if let Some(missing) = WATCHED_PATHS.into_iter().find(|listed| {
+        let wanted = Pattern::new(listed);
+        !patterns.iter().any(|entry| entry.covers(wanted))
+    }) {
         return Err(format!("`{name}` path filters omit {missing}"));
     }
     // A listed path is not covered if a later negation removes it, or any part
-    // of the tree it stands for, so both whole-path and subpath exclusions are
-    // rejected.
+    // of the tree it stands for, after the last positive entry that covers the
+    // whole path. An earlier negation is re-included by that later cover.
     WATCHED_PATHS
         .into_iter()
-        .find_map(|wanted| {
-            filters
-                .iter()
-                .any(|filter| excludes(filter, wanted))
+        .find_map(|listed| {
+            let wanted = Pattern::new(listed);
+            let last_cover = patterns.iter().rposition(|entry| entry.covers(wanted))?;
+            excludes_after(&patterns, last_cover, wanted)
                 .then(|| format!("`{name}` path filters exclude {wanted}"))
         })
         .map_or(Ok(()), Err)
@@ -191,10 +204,11 @@ fn triggers_watch_the_proof(wiring: &Wiring) -> Verdict {
 
 /// The properties the wiring must hold. Each is checked in order and the first
 /// failure names itself, so a broken file reports the one defect that matters.
-const CHECKS: [fn(&Wiring) -> Verdict; 7] = [
+const CHECKS: [fn(&Wiring) -> Verdict; 8] = [
     tool_is_pinned,
     flags_name_a_proof,
     cli_is_invoked,
+    no_proof_variable_is_target_specific,
     target_runs_the_proof,
     workflow_runs_the_target,
     workflow_installs_the_prover,
@@ -261,7 +275,7 @@ fn reachable_targets(makefile: &Makefile, gate: &str) -> Vec<String> {
 fn proof_recipe(makefile: &Makefile, gate: &str, reached: &[String]) -> Option<String> {
     for target in reached {
         let Some(line) = makefile
-            .recipe(target)
+            .expanded_recipe(target)
             .into_iter()
             .find(|line| line.contains("verus"))
         else {

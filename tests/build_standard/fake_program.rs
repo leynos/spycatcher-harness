@@ -44,10 +44,10 @@ pub(super) struct ProgramSpec<'a> {
 
 /// Creates an isolated executable for `program`.
 ///
-/// The executable path is refused when it contains whitespace, because a
-/// Makefile recipe that expands it unquoted would let the shell split it into
-/// several words. Hosts whose checkout or target directory contains a space
-/// get a clear error instead of a misleading recipe failure.
+/// The path may contain whitespace: direct-spawn callers pass it as a
+/// `Command` argument, and the quoted writer keeps it intact. Callers that
+/// expand the path unquoted through a Make recipe enforce that narrower
+/// constraint at their own fixture boundary.
 pub(super) fn create_named_fake_program(program: &ProgramSpec<'_>) -> io::Result<FakeProgram> {
     let label = program.label;
     let directory = tempfile::Builder::new()
@@ -63,15 +63,6 @@ pub(super) fn create_named_fake_program(program: &ProgramSpec<'_>) -> io::Result
             ),
         )
     })?;
-    if path.as_str().chars().any(char::is_whitespace) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "executable path for {label} contains whitespace: {}",
-                path.as_str()
-            ),
-        ));
-    }
     // A sibling test can fork while this helper runs. Keeping the script's
     // writable descriptor in a separate child prevents that fork inheriting it.
     // Waiting for the writer also ensures it has closed the file before use.
@@ -112,21 +103,26 @@ fn require_writer_success(output: &Output, label: &str) -> io::Result<()> {
     }
 }
 
-/// A program name containing whitespace is refused instead of being passed to
-/// a recipe that would expand it unquoted.
+/// A program name containing whitespace remains usable by direct-spawn callers.
 #[test]
-fn a_program_name_with_whitespace_is_refused() {
+fn a_program_name_with_whitespace_supports_direct_spawn() {
     let spec = ProgramSpec {
         label: "spaced",
         name: "uv name",
-        script: "#!/bin/sh\n",
+        script: "#!/bin/sh\nprintf 'spaced-ok\\n'\n",
     };
-    let error = create_named_fake_program(&spec)
-        .err()
-        .expect("a program name containing whitespace must be refused");
+    let program = create_named_fake_program(&spec).expect("create a spaced stand-in");
+    let output = Command::new(program.path())
+        .output()
+        .expect("run the spaced stand-in");
     assert!(
-        error.to_string().contains("contains whitespace"),
-        "the error should name the whitespace defect: {error}"
+        output.status.success(),
+        "the spaced stand-in failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout, b"spaced-ok\n",
+        "the spaced stand-in did not run directly"
     );
 }
 

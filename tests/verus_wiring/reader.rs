@@ -7,12 +7,16 @@
 //! naming it in any recipe. Each reader works from parsed structure and fails
 //! closed, recognising only forms this repository writes.
 
+use bindings::{Binding, Flavour, apply_assignment};
 use expander::{Expander, pinned_revision};
 
 use crate::{
-    makefile_text::{Assignment, Line, Operator, Text, logical_lines},
+    makefile_text::{Line, Text, logical_lines},
     recipe::{invokes_prover_tools, proof_file_argument},
 };
+
+#[path = "bindings.rs"]
+mod bindings;
 
 #[path = "expander.rs"]
 mod expander;
@@ -23,34 +27,78 @@ pub struct Makefile {
     rules: Vec<Rule>,
     /// The final variable bindings, in first-definition order.
     variables: Vec<Binding>,
+    /// Target-specific variable assignments, as `(target, variable)` pairs.
+    target_assignments: Vec<(String, String)>,
 }
 
-/// How GNU Make stores a variable's value.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Flavour {
-    /// `=` or `?=`, expanded each time the variable is used.
-    Recursive,
-    /// `:=`, `::=` or `!=`, expanded when the assignment is read.
-    Simple,
+/// Accumulates Makefile structure while reading logical lines.
+#[derive(Default)]
+struct MakefileScan {
+    /// The rules, in file order.
+    rules: Vec<Rule>,
+    /// The rule currently receiving recipe lines, if any.
+    current: Option<usize>,
+    /// The variable bindings in force.
+    variables: Vec<Binding>,
+    /// Target-specific variable assignments, as `(target, variable)` pairs.
+    target_assignments: Vec<(String, String)>,
 }
 
-/// One variable's current value while reading the Makefile.
-struct Binding {
-    /// The variable name.
-    name: String,
-    /// Whether `value` is raw or already expanded.
-    flavour: Flavour,
-    /// Raw text for a recursive binding, expanded text for a simple one, or
-    /// `None` when a `!=` assignment made the value unknown.
-    value: Option<String>,
+impl MakefileScan {
+    /// Feeds one logical Makefile line into the accumulated structure.
+    fn feed(&mut self, line: &str) {
+        let text_line = Text(line);
+        if self.current.is_some() && text_line.is_recipe() {
+            append_recipe(&mut self.rules, self.current, text_line);
+            return;
+        }
+        if let Some(assignment) = text_line.assignment() {
+            apply_assignment(&mut self.variables, assignment);
+            self.current = None;
+            return;
+        }
+        match text_line.classify() {
+            Line::Blank => {}
+            Line::Other => self.current = None,
+            Line::TargetAssignment { target, assignment } => {
+                self.target_assignments.push((target, assignment.name));
+                self.current = None;
+            }
+            Line::Rule {
+                target,
+                prerequisites,
+                inline_recipe,
+            } => self.open_rule(RuleHeader {
+                target,
+                prerequisites,
+                inline_recipe,
+            }),
+        }
+    }
+
+    /// Starts or updates the named rule and makes it current.
+    fn open_rule(&mut self, header: RuleHeader) {
+        self.current = Some(upsert(&mut self.rules, header));
+    }
+
+    /// Freezes the accumulated state as a [`Makefile`].
+    fn finish(self) -> Makefile {
+        Makefile {
+            rules: self.rules,
+            variables: self.variables,
+            target_assignments: self.target_assignments,
+        }
+    }
 }
 
-/// A parsed rule header: its target and prerequisites.
+/// A parsed rule header: its target, prerequisites, and inline recipe.
 struct RuleHeader {
     /// The target name, without its colon.
     target: String,
     /// The prerequisites, as words.
     prerequisites: Vec<String>,
+    /// The inline recipe after `;`, if the header carries one.
+    inline_recipe: Option<String>,
 }
 
 /// One make rule: a target, its prerequisites, and the recipe Make would run.
@@ -76,37 +124,11 @@ impl Makefile {
     /// earlier recipe only when it supplies one, as GNU Make warns and then
     /// does; a header with prerequisites only keeps it.
     pub fn new(text: &str) -> Self {
-        let mut rules: Vec<Rule> = Vec::new();
-        let mut current: Option<usize> = None;
-        let mut variables = Vec::new();
+        let mut scan = MakefileScan::default();
         for line in logical_lines(text) {
-            let in_rule = current.is_some();
-            let text_line = Text(&line);
-            if in_rule && text_line.is_recipe() {
-                append_recipe(&mut rules, current, text_line);
-                continue;
-            }
-            if let Some(assignment) = text_line.assignment() {
-                apply_assignment(&mut variables, assignment);
-                current = None;
-                continue;
-            }
-            match text_line.classify() {
-                Line::Blank => {}
-                Line::Other => current = None,
-                Line::Rule {
-                    target,
-                    prerequisites,
-                } => {
-                    let header = RuleHeader {
-                        target,
-                        prerequisites,
-                    };
-                    current = Some(upsert(&mut rules, header));
-                }
-            }
+            scan.feed(&line);
         }
-        Self { rules, variables }
+        scan.finish()
     }
 
     /// Returns the rule for a target, if the file has one.
@@ -119,6 +141,42 @@ impl Makefile {
         self.rule(target)
             .map(|rule| rule.recipe.iter().map(String::as_str).collect())
             .unwrap_or_default()
+    }
+
+    /// Returns the recipe with Make variable references expanded.
+    ///
+    /// A gate may hide the proof target behind a variable such as
+    /// `PROOF_TARGET = verus`, so the gate check reads the command Make would
+    /// run rather than the raw recipe text. A shell-derived value cannot be
+    /// expanded, so that line is returned as written, keeping the check
+    /// fail-closed.
+    pub fn expanded_recipe(&self, target: &str) -> Vec<String> {
+        self.recipe(target)
+            .into_iter()
+            .map(|line| {
+                Expander::new(&self.variables)
+                    .expand(line)
+                    .unwrap_or_else(|| line.to_owned())
+            })
+            .collect()
+    }
+
+    /// Returns the first target-specific assignment that overrides a variable
+    /// the proof wiring depends on, if any.
+    ///
+    /// Target-specific bindings are not modelled by this reader, so a
+    /// `verus: PROVER_TOOLS = :` override could otherwise hide a disabled
+    /// proof. Proof-independent target variables such as `yamllint: SHELL`
+    /// remain allowed.
+    pub fn proof_target_override(&self) -> Option<String> {
+        let proof_variables = self.proof_variable_names();
+        self.target_assignments
+            .iter()
+            .find_map(|(target, variable)| {
+                proof_variables
+                    .contains(variable)
+                    .then(|| format!("`{target}` assigns `{variable}`"))
+            })
     }
 
     /// Returns a target's prerequisites.
@@ -173,102 +231,33 @@ impl Makefile {
         self.variable("PROVER_TOOLS")
             .is_some_and(|command| invokes_prover_tools(&command))
     }
-}
 
-/// Applies one parsed assignment to the bindings in file order.
-///
-/// GNU Make expands `:=` and `::=` when it reads the line, and expands the
-/// right-hand side of `+=` immediately when the earlier binding has simple
-/// flavour. Keeping that state here models the expansion time that a later
-/// override of a referenced variable cannot change.
-fn apply_assignment(variables: &mut Vec<Binding>, assignment: Assignment) {
-    match assignment.operator {
-        Operator::Conditional => {
-            if !variables
-                .iter()
-                .any(|binding| binding.name == assignment.name)
-            {
-                variables.push(Binding {
-                    name: assignment.name,
-                    flavour: Flavour::Recursive,
-                    value: Some(assignment.value),
-                });
-            }
+    /// Returns the variables whose target-specific overrides would change how
+    /// the proof runs or is selected.
+    fn proof_variable_names(&self) -> Vec<String> {
+        const NAMED: [&str; 4] = [
+            "PROVER_TOOLS",
+            "PROVER_TOOLS_SOURCE",
+            "VERUS_FLAGS",
+            "VERUS_INSTALL_FLAGS",
+        ];
+        let mut names: Vec<String> = NAMED.into_iter().map(str::to_owned).collect();
+        let raw_values = [
+            self.raw_value("PROVER_TOOLS"),
+            self.raw_value("VERUS_FLAGS"),
+        ];
+        for raw in raw_values.into_iter().flatten() {
+            names.extend(Expander::referenced_names(&raw));
         }
-        Operator::Recursive => replace_binding(
-            variables,
-            Binding {
-                name: assignment.name,
-                flavour: Flavour::Recursive,
-                value: Some(assignment.value),
-            },
-        ),
-        Operator::Immediate => {
-            let value = Expander::new(variables).expand(&assignment.value);
-            replace_binding(
-                variables,
-                Binding {
-                    name: assignment.name,
-                    flavour: Flavour::Simple,
-                    value,
-                },
-            );
-        }
-        Operator::Shell => replace_binding(
-            variables,
-            Binding {
-                name: assignment.name,
-                flavour: Flavour::Simple,
-                value: None,
-            },
-        ),
-        Operator::Append => append_binding(variables, assignment),
+        names
     }
-}
 
-/// Replaces a variable's binding, or adds it if it is new.
-fn replace_binding(variables: &mut Vec<Binding>, binding: Binding) {
-    if let Some(existing) = variables
-        .iter_mut()
-        .find(|existing| existing.name == binding.name)
-    {
-        *existing = binding;
-    } else {
-        variables.push(binding);
-    }
-}
-
-/// Appends a `+=` assignment, preserving recursive or simple flavour.
-fn append_binding(variables: &mut Vec<Binding>, assignment: Assignment) {
-    let Some(at) = variables
-        .iter()
-        .position(|binding| binding.name == assignment.name)
-    else {
-        variables.push(Binding {
-            name: assignment.name,
-            flavour: Flavour::Recursive,
-            value: Some(assignment.value),
-        });
-        return;
-    };
-    let Some(flavour) = variables.get(at).map(|binding| binding.flavour) else {
-        return;
-    };
-    let addition = match flavour {
-        Flavour::Recursive => Some(assignment.value),
-        Flavour::Simple => Expander::new(variables).expand(&assignment.value),
-    };
-    if let Some(binding) = variables.get_mut(at) {
-        binding.value = binding
-            .value
-            .as_ref()
-            .zip(addition)
-            .map(|(current, appended)| {
-                let mut combined = current.clone();
-                combined.push(' ');
-                combined.push_str(&appended);
-                combined
-            });
+    /// Returns a binding's stored text without expanding it.
+    fn raw_value(&self, name: &str) -> Option<String> {
+        self.variables
+            .iter()
+            .find(|binding| binding.name == name)
+            .and_then(|binding| binding.value.clone())
     }
 }
 
@@ -284,7 +273,8 @@ pub fn is_commit_revision(text: &str) -> bool {
 /// Appends a recipe line to the rule in scope, if there is one.
 ///
 /// A recipe line makes a later definition of the same target replace the
-/// earlier recipe; a header with no recipe lines never does.
+/// earlier recipe; a header with no recipe lines never does. A tab-only line
+/// is an explicit empty recipe, which still replaces the earlier one.
 fn append_recipe(rules: &mut [Rule], current: Option<usize>, line: Text<'_>) {
     if let Some(rule) = current.and_then(|at| rules.get_mut(at)) {
         if rule.replaces_recipe {
@@ -298,22 +288,45 @@ fn append_recipe(rules: &mut [Rule], current: Option<usize>, line: Text<'_>) {
 /// Adds a rule definition and reports the index of the target's rule.
 ///
 /// GNU Make lets prerequisites accumulate across definitions, and a later
-/// definition's recipe replaces the earlier one. The replacement is deferred
-/// until a recipe line arrives, so a prerequisites-only header keeps the
-/// earlier recipe in force, exactly as Make does.
+/// definition's recipe replaces the earlier one. A header with an inline
+/// recipe after `;` replaces the recipe immediately, even when that recipe is
+/// empty: `verus: ;` clears an earlier recipe. A prerequisites-only header
+/// defers replacement until a recipe line arrives, so it keeps the earlier
+/// recipe in force, exactly as Make does.
 fn upsert(rules: &mut Vec<Rule>, header: RuleHeader) -> usize {
     if let Some(at) = rules.iter().position(|rule| rule.target == header.target) {
-        if let Some(existing) = rules.get_mut(at) {
-            existing.prerequisites.extend(header.prerequisites);
-            existing.replaces_recipe = true;
+        if let Some(rule) = rules.get_mut(at) {
+            rule.prerequisites.extend(header.prerequisites);
+            replace_recipe(rule, header.inline_recipe.as_deref());
         }
         return at;
     }
+    let recipe = match header.inline_recipe {
+        Some(inline) if !inline.is_empty() => vec![inline],
+        _ => Vec::new(),
+    };
     rules.push(Rule {
         target: header.target,
         prerequisites: header.prerequisites,
-        recipe: Vec::new(),
+        recipe,
         replaces_recipe: false,
     });
     rules.len().saturating_sub(1)
+}
+
+/// Applies a later definition's inline recipe, if its header carries one.
+///
+/// An inline recipe replaces the earlier one immediately, even when empty; a
+/// prerequisites-only header defers replacement until a recipe line arrives.
+fn replace_recipe(rule: &mut Rule, inline_recipe: Option<&str>) {
+    match inline_recipe {
+        Some(inline) => {
+            rule.recipe = (!inline.is_empty())
+                .then(|| inline.to_owned())
+                .into_iter()
+                .collect();
+            rule.replaces_recipe = false;
+        }
+        None => rule.replaces_recipe = true,
+    }
 }
