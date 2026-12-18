@@ -968,15 +968,20 @@ wiring between a merged change and an unrun proof. It parses the real
   branch, tag, or shortened name.
 - `VERUS_FLAGS` passes a `--proof-file` value under `verus/`.
 - The `verus` target's recipe, as Make would run it, invokes `verus run`
-  through the `prover-tools` CLI, rather than printing the call or running a
-  suppression flag such as `-n`.
+  through the `prover-tools` CLI, rather than printing the call, masking its
+  failure, or suppressing execution with a flag such as `-n`, `-q`, `-t` or
+  their long forms. Make variables in the recipe and flags are expanded before
+  the command is judged, so a variable that expands to a no-op or a printer
+  does not pass.
 - The workflow's proof step runs `make verus` as a one-line step command, and
   the prover is installed through the pinned `install-prover-tools` action at a
   commit revision. A multi-line `run: |` script is treated as data, because
   recognizing an execution inside arbitrary shell text would also accept a
   script that merely prints the command.
 - Both the `pull_request` and `push` triggers list every watched path and no
-  later `!` filter excludes one or a subpath of one.
+  later `!` filter excludes one or a subpath of one. A watched `/**` tree is
+  covered only by the same directory with its `/**` suffix, because GitHub
+  matches a bare directory name as an exact path.
 
 The same validator runs over fixed fixtures and generated property cases, so a
 fixture and the real check share one definition of "wired". The test does not
@@ -984,8 +989,11 @@ assert the pinned literals themselves: a bump must stay possible without a test
 edit, which is why a reformat or a version change does not break it.
 
 `make test` also drives the real `make verus` and `make install-verus` targets
-with a stand-in `prover-tools` executable passed through `PROVER_TOOLS`, so the
-recipe's arguments and exit status are checked without downloading Verus. The
+with a stand-in `prover-tools` executable passed through `PROVER_TOOLS`, and
+drives `make verus` with the real `PROVER_TOOLS` definition expanded against a
+stand-in `uv` executable on `PATH`, so the recipe's arguments and exit status
+are checked without downloading Verus. The stand-ins print one argument per
+line, so a recipe that collapsed the proof flags into one word is caught. The
 `Proofs` workflow step is the same `make verus` call; to check it manually,
 dispatch the `Proofs` workflow and confirm its `Verus` job succeeds.
 

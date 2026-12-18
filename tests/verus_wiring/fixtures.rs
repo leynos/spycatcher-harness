@@ -25,15 +25,12 @@ mod good;
 /// the defect each one introduces.
 #[test]
 fn the_validator_accepts_the_good_wiring() {
-    let wiring = wiring_problem(&Wiring::new(
-        GOOD_MAKEFILE.to_owned(),
-        GOOD_WORKFLOW.to_owned(),
-    ));
+    let wiring = wiring_problem(&Wiring::new(GOOD_MAKEFILE, GOOD_WORKFLOW.to_owned()));
     assert_eq!(
         wiring, None,
         "the validator rejected the good wiring: {wiring:?}"
     );
-    let gates = gate_problem(&Makefile::new(GOOD_MAKEFILE.to_owned()));
+    let gates = gate_problem(&Makefile::new(GOOD_MAKEFILE));
     assert_eq!(
         gates, None,
         "the validator rejected the good gates: {gates:?}"
@@ -50,7 +47,7 @@ fn a_continued_value_is_joined(#[case] replacement: &str) {
         "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
         replacement,
     );
-    let problem = wiring_problem(&Wiring::new(makefile, GOOD_WORKFLOW.to_owned()));
+    let problem = wiring_problem(&Wiring::new(&makefile, GOOD_WORKFLOW.to_owned()));
     assert_eq!(
         problem, None,
         "a continued VERUS_FLAGS was not joined: {problem:?}"
@@ -144,8 +141,24 @@ fn a_continued_value_is_joined(#[case] replacement: &str) {
         "      - '.github/workflows/proofs.yml'\n      - \"!verus-archive/**\"\n  push:"
     )
 )]
+#[case::double_quoted_positive_path_entry(
+    // YAML accepts double quotes around a positive path filter too.
+    GOOD_WORKFLOW.replace("      - 'verus/**'\n", "      - \"verus/**\"\n")
+)]
+#[case::installer_pin_with_a_version_comment(
+    GOOD_WORKFLOW.replace(
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f # v1.2.3\n"
+    )
+)]
+#[case::quoted_installer_pin(
+    GOOD_WORKFLOW.replace(
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+        "      - uses: \"leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\"\n"
+    )
+)]
 fn the_validator_accepts_still_valid_wiring(#[case] workflow: String) {
-    let problem = wiring_problem(&Wiring::new(GOOD_MAKEFILE.to_owned(), workflow));
+    let problem = wiring_problem(&Wiring::new(GOOD_MAKEFILE, workflow));
     assert_eq!(
         problem, None,
         "the validator rejected still-valid wiring: {problem:?}"
@@ -197,20 +210,35 @@ fn the_validator_accepts_still_valid_wiring(#[case] workflow: String) {
 )]
 #[case::make_variables_prefixing_the_tool(
     // The repository's real recipe prefixes `uv` with `$(UV_ENV)` and `$(UV)`
-    // and passes `--python` before `--from`; that form must stay accepted.
+    // and passes `--python` before `--from`; that form must stay accepted once
+    // Make's variable expansion resolves those prefixes.
     GOOD_MAKEFILE.replace(
         "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
         concat!(
+            "UV ?= uv\n",
+            "UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools\n",
             "PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python 3.14 ",
             "--from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
         ),
+    )
+)]
+#[case::commented_pin(
+    GOOD_MAKEFILE.replace(
+        "592558f7183b554fc749696246984c5d7300d029\n",
+        "592558f7183b554fc749696246984c5d7300d029 # the estate pin\n"
+    )
+)]
+#[case::commented_flags(
+    GOOD_MAKEFILE.replace(
+        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
+        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs # the smoke proof\n"
     )
 )]
 #[case::unspaced_conditional_does_not_override(format!(
     "{GOOD_MAKEFILE}PROVER_TOOLS_SOURCE?=git+https://github.com/leynos/rust-prover-tools@main\n"
 ))]
 fn the_validator_accepts_still_valid_makefile(#[case] makefile: String) {
-    let problem = wiring_problem(&Wiring::new(makefile, GOOD_WORKFLOW.to_owned()));
+    let problem = wiring_problem(&Wiring::new(&makefile, GOOD_WORKFLOW.to_owned()));
     assert_eq!(
         problem, None,
         "the validator rejected still-valid wiring: {problem:?}"
@@ -233,6 +261,14 @@ fn the_validator_accepts_still_valid_makefile(#[case] makefile: String) {
     "test: helper\nhelper:\n\tmake verus\n",
     "`test` reaches `helper`, which runs a Verus step"
 )]
+#[case::lint_continued_prerequisite_reaches_verus(
+    "lint: \\\n    verus\n",
+    "`lint` depends on `verus`"
+)]
+#[case::lint_continued_prerequisite_reaches_verus_through_a_helper(
+    "lint: \\\n    helper\nhelper: verus\n",
+    "`lint` depends on `verus`"
+)]
 fn the_gate_policy_check_rejects_a_proof_in_the_gates(
     #[case] snippet: &str,
     #[case] problem: &str,
@@ -241,6 +277,17 @@ fn the_gate_policy_check_rejects_a_proof_in_the_gates(
     let without_all = GOOD_MAKEFILE.replace("all: check-fmt lint test\n", "");
     let makefile = format!("{without_all}{snippet}");
     let found =
-        gate_problem(&Makefile::new(makefile)).expect("the policy check accepted a gated proof");
+        gate_problem(&Makefile::new(&makefile)).expect("the policy check accepted a gated proof");
     assert!(found.contains(problem), "expected {problem:?} in {found:?}");
+}
+
+/// A continued prerequisite line that never reaches a proof target is allowed.
+#[test]
+fn the_gate_policy_check_accepts_a_continued_non_proof_prerequisite() {
+    let makefile = "all: lint\nlint: \\\n    helper\nhelper:\n\tcargo check\n";
+    let problem = gate_problem(&Makefile::new(makefile));
+    assert_eq!(
+        problem, None,
+        "a continued non-proof prerequisite was misread: {problem:?}"
+    );
 }

@@ -255,12 +255,136 @@ use super::{
     GOOD_WORKFLOW.to_owned(),
     "never invokes the prover-tools CLI"
 )]
+#[case::leading_space_flags_assignment(
+    // GNU Make accepts an indented variable assignment at top level.
+    format!("{GOOD_MAKEFILE}  VERUS_FLAGS=--proof-file Makefile\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "names no file under verus/"
+)]
+#[case::leading_space_source_assignment(
+    format!(
+        "{GOOD_MAKEFILE}  PROVER_TOOLS_SOURCE=git+https://github.com/leynos/rust-prover-tools@main\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "does not pin a commit revision"
+)]
+#[case::leading_space_tools_assignment(
+    format!("{GOOD_MAKEFILE}  PROVER_TOOLS=echo prover-tools\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::appended_tools_mask_failure(
+    // `+=` extends the earlier command, so the shell separator stays in force.
+    format!("{GOOD_MAKEFILE}PROVER_TOOLS += || true\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::appended_second_proof_file(
+    // Two `--proof-file` flags make the first ambiguous, so no single proof
+    // file is read from the flags.
+    format!("{GOOD_MAKEFILE}VERUS_FLAGS += --proof-file Makefile\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "passes no --proof-file value"
+)]
+#[case::repeated_proof_file_in_one_value(
+    GOOD_MAKEFILE.replace(
+        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
+        "VERUS_FLAGS ?= --proof-file Makefile --proof-file verus/smoke/main.rs\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "passes no --proof-file value"
+)]
+#[case::flags_hidden_by_a_comment(
+    // `#` starts a Make comment, so the value is empty to Make.
+    GOOD_MAKEFILE.replace(
+        "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
+        "VERUS_FLAGS ?= # --proof-file verus/smoke/main.rs\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "passes no --proof-file value"
+)]
+#[case::tools_hidden_by_a_comment(
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        "PROVER_TOOLS ?= # uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::echo_variable_prefixes_the_tool(
+    // `$(ECHO)` expands to `echo`, so the proof recipe would print the command.
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        concat!(
+            "ECHO := echo\n",
+            "PROVER_TOOLS ?= $(ECHO) uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        ),
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::noop_variable_prefixes_the_tool(
+    // `$(NOOP)` expands to `:`, so the recipe succeeds without running uv.
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        concat!(
+            "NOOP = :\n",
+            "PROVER_TOOLS ?= $(NOOP) uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        ),
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::unsafe_uv_env_expansion(
+    // A `UV_ENV` that expands to a command rather than assignments must fail.
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        concat!(
+            "UV ?= uv\n",
+            "UV_ENV := echo\n",
+            "PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        ),
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::unsafe_uv_expansion(
+    // A `UV` that expands to a command is not the `uv` the contract expects.
+    GOOD_MAKEFILE.replace(
+        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        concat!(
+            "UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools\n",
+            "UV := echo\n",
+            "PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+        ),
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::override_tools_print_command(
+    // `override` still sets the value Make uses, so the line must be read.
+    format!("{GOOD_MAKEFILE}override PROVER_TOOLS = echo prover-tools\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "never invokes the prover-tools CLI"
+)]
+#[case::posix_simple_flags_override(
+    format!("{GOOD_MAKEFILE}VERUS_FLAGS ::= --proof-file Makefile\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "names no file under verus/"
+)]
+#[case::shell_flags_fail_closed(
+    // `!=` produces its value by running a shell command, which the reader
+    // cannot evaluate, so the wiring check rejects it.
+    format!("{GOOD_MAKEFILE}VERUS_FLAGS != echo --proof-file verus/smoke/main.rs\n"),
+    GOOD_WORKFLOW.to_owned(),
+    "passes no --proof-file value"
+)]
 fn the_validator_rejects_neutered_makefile(
     #[case] makefile: String,
     #[case] workflow: String,
     #[case] problem: &str,
 ) {
-    let found = wiring_problem(&Wiring::new(makefile, workflow))
+    let found = wiring_problem(&Wiring::new(&makefile, workflow))
         .expect("the validator accepted broken wiring");
     assert!(found.contains(problem), "expected {problem:?} in {found:?}");
 }

@@ -24,11 +24,37 @@ impl FakeProgram {
 /// For example, `create_fake_program("failure", "#!/bin/sh\nexit 4\n")`
 /// returns an owned fixture whose executable exits with status 4.
 pub(super) fn create_fake_program(label: &str, script: &str) -> io::Result<FakeProgram> {
+    let program = ProgramSpec {
+        label,
+        name: "make",
+        script,
+    };
+    create_named_fake_program(&program)
+}
+
+/// The label, file name and script for a generated stand-in executable.
+pub(super) struct ProgramSpec<'a> {
+    /// Fixture label used in scratch directory names and error messages.
+    pub(super) label: &'a str,
+    /// Executable file name inside the scratch directory.
+    pub(super) name: &'a str,
+    /// Shell script body.
+    pub(super) script: &'a str,
+}
+
+/// Creates an isolated executable for `program`.
+///
+/// The executable path is refused when it contains whitespace, because a
+/// Makefile recipe that expands it unquoted would let the shell split it into
+/// several words. Hosts whose checkout or target directory contains a space
+/// get a clear error instead of a misleading recipe failure.
+pub(super) fn create_named_fake_program(program: &ProgramSpec<'_>) -> io::Result<FakeProgram> {
+    let label = program.label;
     let directory = tempfile::Builder::new()
         .prefix(&format!("{label}-"))
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
         .map_err(|error| fixture_error("create the scratch directory", label, &error))?;
-    let path = Utf8PathBuf::from_path_buf(directory.path().join("make")).map_err(|path| {
+    let path = Utf8PathBuf::from_path_buf(directory.path().join(program.name)).map_err(|path| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
@@ -37,6 +63,15 @@ pub(super) fn create_fake_program(label: &str, script: &str) -> io::Result<FakeP
             ),
         )
     })?;
+    if path.as_str().chars().any(char::is_whitespace) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "executable path for {label} contains whitespace: {}",
+                path.as_str()
+            ),
+        ));
+    }
     // A sibling test can fork while this helper runs. Keeping the script's
     // writable descriptor in a separate child prevents that fork inheriting it.
     // Waiting for the writer also ensures it has closed the file before use.
@@ -47,7 +82,7 @@ pub(super) fn create_fake_program(label: &str, script: &str) -> io::Result<FakeP
             "fake-program-writer",
         ])
         .arg(path.as_str())
-        .arg(script)
+        .arg(program.script)
         .output()
         .map_err(|error| fixture_error("run the script writer", label, &error))?;
     require_writer_success(&output, label)?;
@@ -75,6 +110,24 @@ fn require_writer_success(output: &Output, label: &str) -> io::Result<()> {
             String::from_utf8_lossy(&output.stderr),
         )))
     }
+}
+
+/// A program name containing whitespace is refused instead of being passed to
+/// a recipe that would expand it unquoted.
+#[test]
+fn a_program_name_with_whitespace_is_refused() {
+    let spec = ProgramSpec {
+        label: "spaced",
+        name: "uv name",
+        script: "#!/bin/sh\n",
+    };
+    let error = create_named_fake_program(&spec)
+        .err()
+        .expect("a program name containing whitespace must be refused");
+    assert!(
+        error.to_string().contains("contains whitespace"),
+        "the error should name the whitespace defect: {error}"
+    );
 }
 
 /// Same-label fixtures remain independent while both child executions are pending.

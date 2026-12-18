@@ -131,18 +131,34 @@ fn harmless_option() -> impl Strategy<Value = String> {
     ])
 }
 
-/// A generator for Make options that only print the recipe.
+/// A generator for Make options that suppress execution.
 fn suppressing_option() -> impl Strategy<Value = String> {
     prop::sample::select(vec![
         "-n".to_owned(),
         "-q".to_owned(),
+        "-t".to_owned(),
         "--dry-run".to_owned(),
+        "--dry".to_owned(),
+        "--dr".to_owned(),
         "--just-print".to_owned(),
+        "--just".to_owned(),
         "--recon".to_owned(),
         "--question".to_owned(),
+        "--touch".to_owned(),
+        "--tou".to_owned(),
         "-sn".to_owned(),
         "-nq".to_owned(),
         "-kn".to_owned(),
+    ])
+}
+
+/// A generator for shell `MAKEFLAGS` assignments that suppress execution.
+fn suppressing_flags_assignment() -> impl Strategy<Value = String> {
+    prop::sample::select(vec![
+        "MAKEFLAGS=-n".to_owned(),
+        "MAKEFLAGS=--dry".to_owned(),
+        "MAKEFLAGS=--touch".to_owned(),
+        "MFLAGS=-t".to_owned(),
     ])
 }
 
@@ -161,7 +177,7 @@ proptest! {
             "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
         );
         let problem = wiring_problem(&Wiring::new(
-            makefile,
+            &makefile,
             workflow_with("make verus", &WATCHED, &WATCHED),
         ));
         prop_assert!(problem.is_none(), "the proof file was not read: {:?}", problem);
@@ -176,7 +192,23 @@ proptest! {
             format!("make verus {option}")
         };
         let problem = wiring_problem(&Wiring::new(
-            makefile_with(
+            &makefile_with(
+                "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
+                &format!("--proof-file {PROOF}"),
+                "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
+            ),
+            workflow_with(&command, &WATCHED, &WATCHED),
+        ));
+        prop_assert!(problem.is_some(), "{command:?} was accepted as a proof run");
+    }
+
+    /// A shell `MAKEFLAGS` assignment that suppresses execution also stops
+    /// `make verus` from counting.
+    #[test]
+    fn a_makeflags_assignment_suppresses_the_make(assignment in suppressing_flags_assignment()) {
+        let command = format!("{assignment} make verus");
+        let problem = wiring_problem(&Wiring::new(
+            &makefile_with(
                 "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
                 &format!("--proof-file {PROOF}"),
                 "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
@@ -197,7 +229,7 @@ proptest! {
     ])) {
         let command = format!("make verus {suffix}");
         let problem = wiring_problem(&Wiring::new(
-            makefile_with(
+            &makefile_with(
                 "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
                 &format!("--proof-file {PROOF}"),
                 "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
@@ -217,7 +249,7 @@ proptest! {
         "@printf 'verus run'",
     ])) {
         let problem = wiring_problem(&Wiring::new(
-            makefile_with(
+            &makefile_with(
                 "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
                 &format!("--proof-file {PROOF}"),
                 recipe,
@@ -250,7 +282,7 @@ proptest! {
         pull.extend(extra.iter().copied());
         let push = pull.clone();
         let verdict = wiring_problem(&Wiring::new(
-            makefile_with(
+            &makefile_with(
                 "git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029",
                 &format!("--proof-file {PROOF}"),
                 "@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)",
@@ -279,7 +311,7 @@ proptest! {
         } else {
             format!("{without_all}{gate}:\n\tcargo clippy\n\tmake verus\n")
         };
-        let problem = gate_problem(&Makefile::new(gated));
+        let problem = gate_problem(&Makefile::new(&gated));
         prop_assert!(problem.is_some(), "gate {gate:?} accepted a proof");
     }
 }

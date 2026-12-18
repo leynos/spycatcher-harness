@@ -12,7 +12,15 @@
 /// path in a comment supplies no proof file.
 pub fn proof_file_argument(flags: &str) -> Option<String> {
     let words = words(flags);
-    let at = words.iter().position(|word| word.0 == "--proof-file")?;
+    let positions: Vec<usize> = words
+        .iter()
+        .enumerate()
+        .filter(|(_, word)| word.0 == "--proof-file")
+        .map(|(at, _)| at)
+        .collect();
+    let [at] = positions.as_slice() else {
+        return None;
+    };
     let value = words.get(at + 1)?.0;
     let is_value = !value.starts_with("--") && !value.starts_with('#');
     is_value.then(|| value.to_owned())
@@ -20,13 +28,13 @@ pub fn proof_file_argument(flags: &str) -> Option<String> {
 
 /// Returns whether a command runs the `prover-tools` CLI rather than printing it.
 ///
-/// The command must start with `uv tool run` (or the Make variables `$(UV)` and
-/// `${UV}`) and end in `prover-tools`. A command that merely mentions the name —
-/// `echo prover-tools` — or no-ops the call — `: run ...` — is not evidence
-/// that the CLI runs, and neither is a call asking for `--help`. The tool
-/// source must come from the pinned `$(PROVER_TOOLS_SOURCE)` variable through
-/// `--from`, optionally quoted, so a command that runs an unpinned or unnamed
-/// source is rejected too.
+/// The command must start with `uv tool run` (after Make variables are
+/// expanded by the reader) and end in `prover-tools`. A command that merely
+/// mentions the name — `echo prover-tools` — or no-ops the call — `: run ...` —
+/// is not evidence that the CLI runs, and neither is a call asking for
+/// `--help`. The tool source must come from the pinned `$(PROVER_TOOLS_SOURCE)`
+/// variable through `--from`, optionally quoted, so a command that runs an
+/// unpinned or unnamed source is rejected too.
 pub fn invokes_prover_tools(command: &str) -> bool {
     let words = words(command);
     if words.iter().any(|word| word.has_separator()) {
@@ -94,8 +102,8 @@ fn runs_cli(args: &[Word<'_>]) -> bool {
 /// Returns the words after leading assignments and Make variable prefixes.
 ///
 /// The real recipe sets cache directories with `$(UV_ENV)` and names `uv`
-/// through `$(UV)`, which are prefixes to the `tool run` invocation rather than
-/// the command being run.
+/// through `$(UV)`. The reader expands both, leaving `NAME=value` assignments
+/// before `uv`; those are prefixes to the command, not the command itself.
 fn strip_prefixes<'a>(words: &'a [Word<'a>]) -> &'a [Word<'a>] {
     let count = words.iter().take_while(|word| word.is_prefix()).count();
     words.get(count..).unwrap_or_default()
@@ -113,27 +121,24 @@ fn pinned_source_is_used(words: &[Word<'_>]) -> bool {
 struct Word<'a>(&'a str);
 
 impl Word<'_> {
-    /// Returns whether the word names `uv` either literally or through its var.
-    fn is_uv(self) -> bool { ["uv", "$(UV)", "${UV}"].contains(&self.0) }
+    /// Returns whether the word names `uv` literally.
+    ///
+    /// A Make variable such as `$(UV)` or `$(ECHO)` is expanded by the
+    /// Makefile reader before this check, so an unresolved variable is not a
+    /// command and is rejected rather than skipped.
+    fn is_uv(self) -> bool { self.0 == "uv" }
 
     /// Returns whether the word may precede the command without being it.
     ///
-    /// `$(UV)` and `${UV}` are the command itself, not a prefix to be skipped.
-    fn is_prefix(self) -> bool {
-        self.is_assignment() || (self.is_make_variable() && !self.is_uv())
-    }
+    /// Only a shell `NAME=value` assignment may; an unresolved Make variable
+    /// could expand to a command or a no-op, so it is not skipped.
+    fn is_prefix(self) -> bool { self.is_assignment() }
 
     /// Returns whether the word is a shell `NAME=value` assignment.
     fn is_assignment(self) -> bool {
         self.0.split_once('=').is_some_and(|(name, _)| {
             !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
         })
-    }
-
-    /// Returns whether the word is entirely a `$(NAME)` or `${NAME}` reference.
-    fn is_make_variable(self) -> bool {
-        (self.0.starts_with("$(") && self.0.ends_with(')'))
-            || (self.0.starts_with("${") && self.0.ends_with('}'))
     }
 
     /// Returns whether the word is `$(PROVER_TOOLS_SOURCE)`, quoted or not.

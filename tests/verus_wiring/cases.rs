@@ -297,12 +297,79 @@ use super::{
     ),
     "never runs `make verus`"
 )]
+#[case::matrix_entry_is_not_a_step(
+    // A list item under `strategy.matrix` is data, not a step, so it must not
+    // satisfy the proof or installer checks.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "    steps:\n      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n      - run: make verus\n",
+        concat!(
+            "    strategy:\n",
+            "      matrix:\n",
+            "        include:\n",
+            "          - run: make verus\n",
+            "            uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+            "    steps:\n",
+            "      - run: echo skipped\n",
+        ),
+    ),
+    "never runs `make verus`"
+)]
+#[case::matrix_entry_is_not_an_installer_step(
+    // The proof step is real, but the only installer reference sits in matrix
+    // data, so the installer is not installed.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "    steps:\n      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n      - run: make verus\n",
+        concat!(
+            "    strategy:\n",
+            "      matrix:\n",
+            "        include:\n",
+            "          - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+            "    steps:\n",
+            "      - run: make verus\n",
+        ),
+    ),
+    "installs no pinned prover"
+)]
+#[case::installer_reference_in_a_step_name(
+    // A `name:` is not a `uses:` action reference.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+        "      - name: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f\n",
+    ),
+    "installs no pinned prover"
+)]
+#[case::make_touch_suppresses_the_proof(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make verus -t\n"),
+    "never runs `make verus`"
+)]
+#[case::make_long_touch_suppresses_the_proof(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make verus --touch\n"),
+    "never runs `make verus`"
+)]
+#[case::make_abbreviated_dry_run_suppresses_the_proof(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace("      - run: make verus\n", "      - run: make verus --dry\n"),
+    "never runs `make verus`"
+)]
+#[case::makeflags_suppresses_the_proof(
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replace(
+        "      - run: make verus\n",
+        "      - run: MAKEFLAGS=-n make verus\n"
+    ),
+    "never runs `make verus`"
+)]
 fn the_validator_rejects_neutered_wiring(
     #[case] makefile: String,
     #[case] workflow: String,
     #[case] problem: &str,
 ) {
-    let found = wiring_problem(&Wiring::new(makefile, workflow))
+    let found = wiring_problem(&Wiring::new(&makefile, workflow))
         .expect("the validator accepted broken wiring");
     assert!(found.contains(problem), "expected {problem:?} in {found:?}");
 }

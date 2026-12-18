@@ -11,16 +11,20 @@
 /// removed before the pattern is compared or interpreted.
 fn unquote(pattern: &str) -> &str { pattern.trim_matches(['\'', '"']) }
 
-/// Returns whether a filter pattern covers some part of a watched path.
+/// Returns whether a filter pattern covers a watched path.
 ///
-/// A trigger runs when any changed file matches, so a positive pattern that
-/// names a watched path or a directory inside it keeps that path covered. The
-/// `**` suffix is what this repository's patterns use, and it matches a path and
-/// everything below it, which is why `'verus/**'` covers `verus/smoke/main.rs`.
+/// A trigger runs when any changed file matches, so a positive pattern must
+/// name the watched path itself. A watched directory ending in `/**` is covered
+/// only by the same directory with its `/**` suffix: GitHub matches a bare
+/// directory name as an exact path, not a directory, so `'verus'` does not
+/// cover `'verus/**'`. A watched path without `/**` must match exactly.
 pub fn covers(filter: &str, wanted: &str) -> bool {
-    let target = unquote(wanted).trim_end_matches("/**");
+    let target = unquote(wanted);
     let entry = unquote(filter);
-    entry == unquote(wanted) || entry.trim_end_matches("/**") == target
+    target.strip_suffix("/**").map_or_else(
+        || entry == target,
+        |directory| entry.strip_suffix("/**") == Some(directory),
+    )
 }
 
 /// Returns whether a filter pattern excludes some part of a watched path.

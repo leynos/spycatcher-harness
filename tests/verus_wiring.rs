@@ -25,6 +25,8 @@ use cap_std::{ambient_authority, fs::Dir};
 mod filters;
 #[path = "verus_wiring/fixtures.rs"]
 mod fixtures;
+#[path = "verus_wiring/makefile_text.rs"]
+mod makefile_text;
 #[path = "verus_wiring/paths.rs"]
 mod paths;
 #[path = "verus_wiring/property.rs"]
@@ -39,6 +41,8 @@ mod shell;
 mod targets;
 #[path = "verus_wiring/workflow.rs"]
 mod workflow;
+#[path = "verus_wiring/workflow_step.rs"]
+mod workflow_step;
 
 use filters::{covers, excludes};
 use paths::Trigger;
@@ -76,14 +80,14 @@ impl Wiring {
     /// Reads both files from the repository.
     fn read() -> Read<Self> {
         Ok(Self::new(
-            read("Makefile")?,
+            &read("Makefile")?,
             read(".github/workflows/proofs.yml")?,
         ))
     }
 
     /// Wraps the two file texts.
     #[must_use]
-    pub fn new(makefile: String, workflow: String) -> Self {
+    pub fn new(makefile: &str, workflow: String) -> Self {
         Self {
             makefile: Makefile::new(makefile),
             workflow: Workflow::new(workflow),
@@ -287,7 +291,8 @@ fn proofs_workflow_runs_the_pinned_proof() {
 /// The real Makefile must keep the proof out of the commit gates.
 #[test]
 fn proof_targets_stay_outside_the_commit_gates() {
-    let makefile = Makefile::new(read("Makefile").expect("read Makefile"));
+    let text = read("Makefile").expect("read Makefile");
+    let makefile = Makefile::new(&text);
     let problem = gate_problem(&makefile);
     assert_eq!(
         problem, None,

@@ -27,6 +27,13 @@ fn with_negative(anchor: &str, entry: &str) -> String {
     GOOD_WORKFLOW.replacen("      - 'verus/**'\n", "", 1),
     "`pull_request` path filters omit 'verus/**'"
 )]
+#[case::bare_directory_does_not_cover_its_tree(
+    // GitHub matches a bare directory name as an exact path, not a directory,
+    // so it does not cover the `verus/**` tree.
+    GOOD_MAKEFILE.to_owned(),
+    GOOD_WORKFLOW.replacen("      - 'verus/**'\n", "      - 'verus'\n", 1),
+    "`pull_request` path filters omit 'verus/**'"
+)]
 #[case::push_path_filter_dropped(
     GOOD_MAKEFILE.to_owned(),
     // Only the `push` block loses `Makefile`; `pull_request` keeps all four, so
@@ -88,7 +95,7 @@ fn the_validator_rejects_bad_path_filters(
     #[case] workflow: String,
     #[case] problem: &str,
 ) {
-    let found = wiring_problem(&Wiring::new(makefile, workflow))
+    let found = wiring_problem(&Wiring::new(&makefile, workflow))
         .expect("the validator accepted broken wiring");
     assert!(found.contains(problem), "expected {problem:?} in {found:?}");
 }
@@ -120,7 +127,7 @@ fn the_validator_rejects_double_quoted_negations(
 ) {
     let workflow = with_negative(anchor, entry);
     let expected = format!("`{trigger}` path filters exclude '{watched}'");
-    let problem = wiring_problem(&Wiring::new(GOOD_MAKEFILE.to_owned(), workflow))
+    let problem = wiring_problem(&Wiring::new(GOOD_MAKEFILE, workflow))
         .expect("the validator accepted a double-quoted negation");
     assert!(
         problem.contains(&expected),

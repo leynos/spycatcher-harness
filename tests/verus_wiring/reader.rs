@@ -1,21 +1,31 @@
-//! Readers for the `Makefile` and `proofs.yml` text the wiring contract checks.
+//! Readers for the `Makefile` text the wiring contract checks.
 //!
 //! These are the parsing half of `verus_wiring.rs`. They model what Make would
-//! run and what the workflow would execute, rather than matching arbitrary
-//! text, because a substring is not evidence: `@echo verus run` contains
-//! `verus run`, `run: echo make verus` contains `make verus`, a later rule
-//! replaces an earlier recipe, and `lint: verus` makes a gate depend on the
-//! proof without naming it in any recipe. Each reader works from parsed
-//! structure and fails closed, recognising only forms this repository writes.
+//! run, rather than matching arbitrary text, because a substring is not
+//! evidence: `@echo verus run` contains `verus run`, a later rule replaces an
+//! earlier recipe, and `lint: verus` makes a gate depend on the proof without
+//! naming it in any recipe. Each reader works from parsed structure and fails
+//! closed, recognising only forms this repository writes.
 
-use crate::recipe::{invokes_prover_tools, proof_file_argument};
+use crate::{
+    makefile_text::{Assignment, Line, Operator, Text, logical_lines},
+    recipe::{invokes_prover_tools, proof_file_argument},
+};
 
 /// A Makefile, read the way Make reads it.
 pub struct Makefile {
-    /// The text, kept for variable assignments.
-    text: String,
     /// The rules, in file order.
     rules: Vec<Rule>,
+    /// The top-level variable assignments, in file order.
+    assignments: Vec<Assignment>,
+}
+
+/// A parsed rule header: its target and prerequisites.
+struct RuleHeader {
+    /// The target name, without its colon.
+    target: String,
+    /// The prerequisites, as words.
+    prerequisites: Vec<String>,
 }
 
 /// One make rule: a target, its prerequisites, and the recipe Make would run.
@@ -35,24 +45,43 @@ struct Rule {
 impl Makefile {
     /// Parses Makefile text.
     ///
-    /// Prerequisites accumulate across definitions of the same target. A later
-    /// definition replaces the earlier recipe only when it supplies one, as GNU
-    /// Make warns and then does; a header with prerequisites only keeps it.
-    pub fn new(text: String) -> Self {
+    /// Backslash-continued lines are joined before parsing, because Make sees
+    /// `lint: \` followed by `helper` as one rule line. Prerequisites accumulate
+    /// across definitions of the same target. A later definition replaces the
+    /// earlier recipe only when it supplies one, as GNU Make warns and then
+    /// does; a header with prerequisites only keeps it.
+    pub fn new(text: &str) -> Self {
         let mut rules: Vec<Rule> = Vec::new();
         let mut current: Option<usize> = None;
-        for line in text.lines() {
-            match Text(line).classify() {
-                Line::Recipe => append_recipe(&mut rules, current, line),
+        let mut assignments = Vec::new();
+        for line in logical_lines(text) {
+            let in_rule = current.is_some();
+            let text_line = Text(&line);
+            if in_rule && text_line.is_recipe() {
+                append_recipe(&mut rules, current, text_line);
+                continue;
+            }
+            if let Some(assignment) = text_line.assignment() {
+                assignments.push(assignment);
+                current = None;
+                continue;
+            }
+            match text_line.classify() {
                 Line::Blank => {}
                 Line::Other => current = None,
                 Line::Rule {
                     target,
                     prerequisites,
-                } => current = Some(upsert(&mut rules, target, prerequisites)),
+                } => {
+                    let header = RuleHeader {
+                        target,
+                        prerequisites,
+                    };
+                    current = Some(upsert(&mut rules, header));
+                }
             }
         }
-        Self { text, rules }
+        Self { rules, assignments }
     }
 
     /// Returns the rule for a target, if the file has one.
@@ -74,29 +103,37 @@ impl Makefile {
             .unwrap_or_default()
     }
 
-    /// Returns the value of a variable's assignment, if it has one.
+    /// Returns the expanded value of a variable's assignment, if it has one.
     ///
-    /// Backslash continuations are joined, because this repository wraps long
-    /// values across lines and the wrapped part is as much evidence as the
-    /// first line.
-    ///
-    /// GNU Make lets a later `=` or `:=` override an earlier assignment, while
-    /// `?=` only assigns when the variable is not yet defined. So the last
-    /// overriding assignment wins, and the first `?=` counts only when nothing
-    /// assigned the variable before it.
+    /// GNU Make lets a later `=` or `:=` override an earlier assignment, `+=`
+    /// appends to the value so far, and `?=` only assigns when the variable is
+    /// not yet defined. So the last overriding assignment wins, and the first
+    /// `?=` counts only when nothing assigned the variable before it. Make
+    /// variable references in the value are expanded, so `$(NOOP) uv ...` is
+    /// judged by what Make would actually run.
     pub fn variable(&self, name: &str) -> Option<String> {
-        let mut lines = self.text.lines();
-        let mut chosen: Option<String> = None;
-        while let Some(line) = lines.next() {
-            let Some((operator, assigned)) = assignment(line, name) else {
-                continue;
-            };
-            let value = read_value(assigned, &mut lines);
-            if operator == Operator::Override || chosen.is_none() {
-                chosen = Some(value);
-            }
-        }
-        chosen
+        let raw = self.raw_variable(name)?;
+        Some(Expander::new(self).expand(&raw))
+    }
+
+    /// Returns the unexpanded value of a variable's assignment.
+    fn raw_variable(&self, name: &str) -> Option<String> {
+        self.assignments
+            .iter()
+            .filter(|assignment| assignment.name == name)
+            .fold(None, |chosen, assignment| match assignment.operator {
+                Operator::Conditional => chosen.or_else(|| Some(assignment.value.clone())),
+                Operator::Override => Some(assignment.value.clone()),
+                Operator::Append => Some(chosen.map_or_else(
+                    || assignment.value.clone(),
+                    |mut earlier| {
+                        earlier.push(' ');
+                        earlier.push_str(&assignment.value);
+                        earlier
+                    },
+                )),
+                Operator::Shell => Some(String::new()),
+            })
     }
 
     /// Returns the pinned `rust-prover-tools` revision, if the source names one.
@@ -119,43 +156,80 @@ impl Makefile {
         proof_file_argument(&flags)
     }
 
-    /// Returns the `prover-tools` subcommand the `PROVER_TOOLS` call runs.
+    /// Returns whether the `PROVER_TOOLS` command runs the prover-tools CLI.
     ///
-    /// The command is a `uv tool run ... prover-tools`, so the words after the
-    /// CLI name are what a target would execute.
+    /// The value is expanded first so a variable prefix such as `$(NOOP)` or
+    /// `$(UV)` is judged by the command Make would run rather than skipped.
     pub fn prover_tools_invoked(&self) -> bool {
         self.variable("PROVER_TOOLS")
             .is_some_and(|command| invokes_prover_tools(&command))
     }
 }
 
-/// One line of Makefile text.
-#[derive(Clone, Copy)]
-struct Text<'a>(&'a str);
-
-impl<'a> Text<'a> {
-    /// Returns the line without its indent.
-    fn trimmed(self) -> &'a str { self.0.trim() }
-
-    /// Returns whether the line is blank or a comment, so evidence of nothing.
-    fn is_inert(self) -> bool {
-        let trimmed = self.trimmed();
-        trimmed.is_empty() || trimmed.starts_with('#')
-    }
-
-    /// Returns the words of the line, stopping at a comment.
-    fn words(self) -> Vec<String> {
-        self.0
-            .split_whitespace()
-            .take_while(|word| !word.starts_with('#'))
-            .map(str::to_owned)
-            .collect()
-    }
+/// Expands Make variable references against one Makefile's assignments.
+///
+/// A reference to an unknown variable, a reference in a cycle, and
+/// `$(PROVER_TOOLS_SOURCE)` are left as written, so the recipe guard keeps
+/// failing closed on what it cannot resolve and the pin check still sees the
+/// source reference it validates.
+struct Expander<'a> {
+    /// The Makefile whose assignments are expanded.
+    makefile: &'a Makefile,
+    /// Variables currently being expanded, so a cycle terminates.
+    seen: Vec<String>,
 }
 
-impl Text<'_> {
-    /// Returns whether the line starts a recipe, a tab-indented line.
-    fn is_recipe(self) -> bool { self.0.starts_with('\t') }
+impl<'a> Expander<'a> {
+    /// Starts an expansion for a Makefile.
+    fn new(makefile: &'a Makefile) -> Self {
+        Self {
+            makefile,
+            seen: Vec::new(),
+        }
+    }
+
+    /// Expands `$(NAME)` and `${NAME}` references using the variable values.
+    fn expand(&mut self, text: &str) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(ch) = rest.chars().next() {
+            if let Some((replacement, consumed)) = self.reference_at(rest) {
+                out.push_str(&replacement);
+                rest = rest.get(consumed..).unwrap_or_default();
+                continue;
+            }
+            out.push(ch);
+            rest = rest.get(ch.len_utf8()..).unwrap_or_default();
+        }
+        out
+    }
+
+    /// Returns the value and byte length of a variable reference at `rest`.
+    ///
+    /// An unresolvable reference is returned unchanged, so the caller keeps
+    /// the exact source text for a later guard to judge.
+    fn reference_at(&mut self, rest: &str) -> Option<(String, usize)> {
+        if !rest.starts_with('$') {
+            return None;
+        }
+        let (name, token_len) = Text(rest).variable_reference()?;
+        let replacement = self
+            .resolve(&name)
+            .or_else(|| rest.get(..token_len).map(str::to_owned))?;
+        Some((replacement, token_len))
+    }
+
+    /// Returns the expanded value of a referenced variable, if resolvable.
+    fn resolve(&mut self, name: &str) -> Option<String> {
+        if name == "PROVER_TOOLS_SOURCE" || self.seen.iter().any(|known| known == name) {
+            return None;
+        }
+        let raw = self.makefile.raw_variable(name)?;
+        self.seen.push(name.to_owned());
+        let expanded = self.expand(&raw);
+        self.seen.pop();
+        Some(expanded)
+    }
 }
 
 /// Returns whether the text is a full 40-character hexadecimal commit revision.
@@ -167,103 +241,17 @@ pub fn is_commit_revision(text: &str) -> bool {
     text.len() == 40 && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// How a Make variable assignment behaves when it appears more than once.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Operator {
-    /// `?=`, which assigns only while the variable is still undefined.
-    Conditional,
-    /// `:=` or `=`, which replaces any earlier value.
-    Override,
-}
-
-/// Returns whether a line assigns `name`, with its operator and value text.
-///
-/// GNU Make accepts both `NAME = value` and `NAME=value`, so the operator may
-/// follow the name directly or after whitespace.
-fn assignment<'a>(line: &'a str, name: &str) -> Option<(Operator, &'a str)> {
-    let after_name = line.strip_prefix(name)?;
-    let text = if after_name.starts_with([' ', '\t']) {
-        after_name.trim_start()
-    } else {
-        after_name
-    };
-    if let Some(value) = text.strip_prefix("?=") {
-        return Some((Operator::Conditional, value));
-    }
-    text.strip_prefix(":=")
-        .or_else(|| text.strip_prefix('='))
-        .map(|value| (Operator::Override, value))
-}
-
-/// Joins a value's backslash continuations into one string.
-///
-/// A continuation marker must survive into the next iteration, or a three-line
-/// value stops after the second line. GNU Make joins every continued physical
-/// line, so the iterator advances past each one.
-fn read_value<'a>(first: &str, lines: &mut impl Iterator<Item = &'a str>) -> String {
-    let mut joined = first.trim().to_owned();
-    while joined.trim_end().ends_with('\\') {
-        let trimmed = joined.trim_end();
-        let without_marker = trimmed.strip_suffix('\\').unwrap_or(trimmed).trim_end();
-        let Some(next) = lines.next() else {
-            break;
-        };
-        joined = format!("{without_marker} {}", next.trim());
-    }
-    joined.trim().to_owned()
-}
-
-/// What one Makefile line is, as far as rule structure goes.
-enum Line {
-    /// A tab-indented recipe line.
-    Recipe,
-    /// A blank or comment line, which changes nothing.
-    Blank,
-    /// A rule header, with its target and prerequisites.
-    Rule {
-        /// The target name.
-        target: String,
-        /// The prerequisites.
-        prerequisites: Vec<String>,
-    },
-    /// Anything else: an assignment, a directive, or unparseable text.
-    Other,
-}
-
 /// Appends a recipe line to the rule in scope, if there is one.
 ///
 /// A recipe line makes a later definition of the same target replace the
 /// earlier recipe; a header with no recipe lines never does.
-fn append_recipe(rules: &mut [Rule], current: Option<usize>, line: &str) {
+fn append_recipe(rules: &mut [Rule], current: Option<usize>, line: Text<'_>) {
     if let Some(rule) = current.and_then(|at| rules.get_mut(at)) {
         if rule.replaces_recipe {
             rule.recipe.clear();
             rule.replaces_recipe = false;
         }
-        rule.recipe.push(line.trim().to_owned());
-    }
-}
-
-impl Text<'_> {
-    /// Classifies the line as far as rule structure goes.
-    fn classify(self) -> Line {
-        if self.is_recipe() {
-            return Line::Recipe;
-        }
-        if self.is_inert() {
-            return Line::Blank;
-        }
-        let Some((head, rest)) = self.0.split_once(':') else {
-            return Line::Other;
-        };
-        // Assignments and directives carry `=` or `$`; they define no rule.
-        if head.contains('=') || head.contains('$') {
-            return Line::Other;
-        }
-        Line::Rule {
-            target: head.trim().to_owned(),
-            prerequisites: Text(rest).words(),
-        }
+        rule.recipe.push(line.0.trim().to_owned());
     }
 }
 
@@ -273,17 +261,17 @@ impl Text<'_> {
 /// definition's recipe replaces the earlier one. The replacement is deferred
 /// until a recipe line arrives, so a prerequisites-only header keeps the
 /// earlier recipe in force, exactly as Make does.
-fn upsert(rules: &mut Vec<Rule>, target: String, prerequisites: Vec<String>) -> usize {
-    if let Some(at) = rules.iter().position(|rule| rule.target == target) {
+fn upsert(rules: &mut Vec<Rule>, header: RuleHeader) -> usize {
+    if let Some(at) = rules.iter().position(|rule| rule.target == header.target) {
         if let Some(existing) = rules.get_mut(at) {
-            existing.prerequisites.extend(prerequisites);
+            existing.prerequisites.extend(header.prerequisites);
             existing.replaces_recipe = true;
         }
         return at;
     }
     rules.push(Rule {
-        target,
-        prerequisites,
+        target: header.target,
+        prerequisites: header.prerequisites,
         recipe: Vec::new(),
         replaces_recipe: false,
     });
