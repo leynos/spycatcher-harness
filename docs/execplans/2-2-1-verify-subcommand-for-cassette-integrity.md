@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: DRAFT (expert review applied; awaiting user approval)
+Status: APPROVED (2026-12-18)
 
 Branch: `2-2-1-verify-subcommand-for-cassette-integrity`
 
@@ -300,7 +300,7 @@ Reaching any of these thresholds means stop and escalate.
 - [x] (2026-11-15) Community-of-experts review applied. The four panels were
   structure and contracts, failure modes and security, verification and
   viability, and alternatives and cost. See the revision note.
-- [ ] Plan approved by the user.
+- [x] (2026-12-18) Plan approved by the user.
 - [ ] `EP-M0` feasibility probes: persistence round trip, ortho_config list
   layering, googletest and MSRV, timestamp parsing.
 - [ ] `EP-M1` finding model, report, and I/O and schema checks.
