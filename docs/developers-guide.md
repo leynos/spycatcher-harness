@@ -898,6 +898,126 @@ on it for the Cranelift comparison: both observations above were made on
 `nightly-2026-02-26`, and the exception stands on them until the 14 May 2027
 revisit, when the suite is re-measured under both backends.
 
+## Formal verification
+
+Verus proofs live under `verus/` and stay outside the Cargo workspace: Verus
+compiles its own files, so `cargo`, Clippy, and Whitaker never see them.
+[ADR 0004](adrs/adr-0004-adopt-verus-through-rust-prover-tools.md) records why
+the prover comes from the estate toolchain and why proof runs stay outside the
+commit gates; this section covers the mechanics. Run the proofs with:
+
+```sh
+make install-verus   # once per machine: installs the pinned Verus release
+make verus
+```
+
+`make install-verus` unpacks the release into `.verus/<version>` below the
+repository root, which Git ignores. `make verus` depends on it, so a proof run
+installs a missing release first; the installer reuses an existing
+installation, and the dependency also stops a parallel
+`make -j2 install-verus verus` from running two installers at once. That
+matters because the pinned installer deletes and moves the published tree
+non-atomically and assumes it owns the directory.
+
+These commands target Linux x86-64. The pins name only the `x86-linux` Verus
+archive; that name is an archive label, not a glibc version tag. Upstream
+builds its release assets on Ubuntu 24.04, so an older runtime such as Ubuntu
+22.04 (glibc 2.35) can refuse to load `verus` or its bundled `z3` with a
+`GLIBC_2.3x not found` error. The archive name is not evidence of the binary's
+minimum glibc version; another architecture has no archive to install. That
+failure appears only when the proof runs: `make install-verus` can still
+succeed, because unpacking needs no working binary. Supporting another host
+means adding target selection and matching checksums upstream, in
+`rust-prover-tools`, not here.
+
+Both targets invoke the `prover-tools` command-line interface (CLI) from
+[`leynos/rust-prover-tools`](https://github.com/leynos/rust-prover-tools)
+through `uv tool run`, so no `prover-tools` command is needed on `PATH`. The
+revision is pinned once, in `PROVER_TOOLS_SOURCE` in the `Makefile`, and that
+literal is the only `rust-prover-tools` revision the repository names. Proof
+files are selected by `VERUS_FLAGS`, which names `verus/smoke/main.rs` until
+the SSE frame kernel's proof lands with roadmap item `2.1.3`. The smoke proof
+is deliberately trivial, so a failure points at the prover toolchain — the
+installation, the invocation, the pinned release, or the solver — instead of at
+a repository proof. It is a diagnostic signal rather than a conclusive
+localization, and it establishes nothing about this repository's code.
+
+`prover-tools verus run` reads the Rust toolchain the Verus release reports and
+installs it with `rustup` when it is missing. That toolchain is separate from
+the nightly in `rust-toolchain.toml`, and the proof run needs neither the build
+standard's flags nor the workspace's `target/` directory.
+
+Verus needs a satisfiability modulo theories (SMT) solver. A local `make verus`
+uses the Z3 binary the pinned Verus release carries beside `verus` and needs no
+further setup. Continuous integration installs Z3 separately through the pinned
+`install-prover-tools` action of `leynos/shared-actions` and passes its
+`z3-path` output as `VERUS_Z3_PATH`, which points Verus at that solver.
+
+The version and archive-digest pins live in `tools/verus/VERSION` and
+`tools/verus/SHA256SUMS`; bump them together after confirming that the existing
+proofs verify under the new release. Installation, download, and checksum logic
+belong to `rust-prover-tools` and the shared action, so this repository carries
+no installer script. Concordat's `rust-prover-tooling` rule (PT-001 to PT-006)
+audits the pins and the workflow wiring.
+
+`make test` also runs `tests/verus_wiring.rs`, a contract test that holds the
+wiring between a merged change and an unrun proof. It parses the real
+`Makefile` and `.github/workflows/proofs.yml` through the readers under
+`tests/verus_wiring/` and checks that the proof runs and re-runs:
+
+- `PROVER_TOOLS_SOURCE` names `leynos/rust-prover-tools` and pins a full
+  40-character commit revision, not a branch, tag, or shortened name.
+- `VERUS_FLAGS` passes a `--proof-file` value under `verus/` and carries no
+  shell control operator that could mask a failed proof.
+- The `verus` target's recipe, as Make would run it, invokes `verus run`
+  through the `prover-tools` CLI, rather than printing the call, masking its
+  failure, or suppressing execution with a flag such as `-n`, `-q`, `-t` or
+  their long forms. Make variables in the recipe and flags are expanded before
+  the command is judged, so a variable that expands to a no-op or a printer
+  does not pass. A later rule with an inline or tab-only recipe replaces the
+  earlier recipe, an `override` assignment outranks later ordinary ones, and a
+  target-specific assignment that overrides a proof variable is rejected.
+- The workflow's proof step runs `make verus` as a one-line step command, and
+  the prover is installed through the pinned `install-prover-tools` action at a
+  commit revision. A multi-line `run: |` script is treated as data, because
+  recognizing an execution inside arbitrary shell text would also accept a
+  script that merely prints the command. Make help, version, failure-ignoring
+  options, and suppressing options do not count. Job and step `if:` and
+  `continue-on-error:` controls are read only from direct mapping fields; jobs
+  are read only from the top-level `jobs:` mapping; and a `run:` command counts
+  only when the effective shell, resolved step over job over workflow
+  `defaults.run.shell`, actually executes the script.
+- Both the `pull_request` and `push` triggers list every watched path and no
+  `!` filter after the last positive cover of that path excludes it or a
+  subpath of it; a negation before a later positive cover is re-included. A
+  watched `/**` tree is covered only by the same directory with its `/**`
+  suffix, because GitHub matches a bare directory name as an exact path. Glob
+  metacharacters in a negation, including `*`, `?`, `[` and `+`, are treated as
+  possibly matching.
+
+The same validator runs over fixed fixtures and generated property cases, so a
+fixture and the real check share one definition of "wired". The test does not
+assert the pinned literals themselves: a bump must stay possible without a test
+edit, which is why a reformat or a version change does not break it. The
+behavioural target test also derives the expected `PROVER_TOOLS_SOURCE` from the
+`Makefile` rather than repeating the commit literal.
+
+`make test` also drives the real `make verus` and `make install-verus` targets
+with a stand-in `prover-tools` executable passed through `PROVER_TOOLS`, and
+drives `make verus` with the real `PROVER_TOOLS` definition expanded against a
+stand-in `uv` executable on `PATH`, so the recipe's arguments and exit status
+are checked without downloading Verus. The stand-ins print one argument per
+line, so a recipe that collapsed the proof flags into one word is caught. The
+`Proofs` workflow step is the same `make verus` call; to check it manually,
+dispatch the `Proofs` workflow and confirm its `Verus` job succeeds.
+
+`make verus` is deliberately outside `make all`, `make test`, `make lint`, and
+the pull-request build gate. `.github/workflows/proofs.yml` runs it on a change
+to `verus/`, `tools/verus/`, the `Makefile`, or the workflow, on a weekly
+schedule, and on demand. When the SSE frame kernel's proof lands, the
+workflow's path filters must also name the kernel's source, so a change to it
+triggers the proof.
+
 ## YAML lint
 
 `make lint` runs `make yamllint` and `make actionlint` as prerequisites.

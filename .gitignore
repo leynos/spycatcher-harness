@@ -5,6 +5,8 @@ target/
 .typos-oxendict-base.toml
 .uv-cache/
 .uv-tools/
+.verus/
+.cache/
 .vtcode/
 .claude/
 .grepai/
