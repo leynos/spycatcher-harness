@@ -33,6 +33,7 @@ pass without testing anything.
 
 from __future__ import annotations
 
+import re
 import shutil
 import sys
 import tempfile
@@ -51,7 +52,10 @@ app = cyclopts.App(
 KERNEL_RELATIVE_PATH = Path("src") / "sse_frames.rs"
 MACROS_RELATIVE_PATH = Path("src") / "sse_frames_macros.rs"
 PROOF_RELATIVE_PATH = Path("verus") / "lib.rs"
-RESULT_MARKER = "verification results::"
+# The verifier's summary line, for example "verification results:: 3 verified,
+# 7 errors". The count is parsed exactly rather than substring-matched: a test
+# for "0 errors" would accept "10 errors" as a clean run.
+RESULT_PATTERN = re.compile(r"verification results::\s*(\d+) verified,\s*(\d+) errors")
 # The Makefile supplies the pinned runner without these flags; the gate appends
 # both so the pin resolves under the repository and the compile targets the
 # scratch copy.
@@ -180,6 +184,19 @@ def run_verus(repository: Path, scratch: Path) -> str:
     return f"{result[1]}\n{result[2]}"
 
 
+def reported_errors(output: str) -> int | None:
+    """Return the verifier's error count, or ``None`` when it never reported.
+
+    The mutation gate and its baseline both need the same three-way reading:
+    the run never reached the verifier, it reported a clean result, or it
+    reported failures. Keeping the exact parse here means the two callers
+    cannot disagree about what the output says, and a multi-digit error count
+    cannot pass as zero.
+    """
+    match = RESULT_PATTERN.search(output)
+    return int(match.group(2)) if match else None
+
+
 def baseline_problem(repository: Path) -> str | None:
     """Return why the unmutated proof is unusable, or ``None`` when it verifies.
 
@@ -193,13 +210,10 @@ def baseline_problem(repository: Path) -> str | None:
         scratch = Path(raw)
         copy_tree(repository, scratch)
         output = run_verus(repository, scratch)
-    if RESULT_MARKER not in output:
-        return (
-            "the verifier never reported results, so this is a tooling failure "
-            f"rather than an incomplete proof:\n{output}"
-        )
-    marker_line = output.split(RESULT_MARKER, 1)[1].splitlines()[0]
-    if "0 errors" not in marker_line:
+    errors = reported_errors(output)
+    if errors is None:
+        return f"the verifier never reported results, so this is a tooling failure:\n{output}"
+    if errors > 0:
         return (
             "the unmutated proof does not verify, so a mutant's failure would "
             f"not show anything about the mutation; complete EP-M4 first:\n{output}"
@@ -214,12 +228,10 @@ def check_mutation(repository: Path, mutation: Mutation) -> str | None:
         copy_tree(repository, scratch)
         apply_mutation(scratch, mutation)
         output = run_verus(repository, scratch)
-    if RESULT_MARKER not in output:
-        return (
-            f"mutation {mutation.name!r}: Verus never reported results, so a "
-            f"compile error could pass the gate:\n{output}"
-        )
-    if "0 errors" in output.split(RESULT_MARKER, 1)[1].splitlines()[0]:
+    errors = reported_errors(output)
+    if errors is None:
+        return f"mutation {mutation.name!r}: Verus never reported results:\n{output}"
+    if errors == 0:
         return (
             f"mutation {mutation.name!r}: Verus still reported no errors, so the "
             f"proof does not constrain this case:\n{output}"

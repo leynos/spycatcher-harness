@@ -27,6 +27,13 @@ use crate::{
     sse::{SseParseError, SseParser},
 };
 
+/// Transcript bytes handed to the parser at once.
+///
+/// This bounds the parser's per-line buffer compaction, keeping the start-up
+/// check linear in the transcript length. It is smaller than a network read so
+/// a long transcript never sits in the parser buffer whole.
+const TRANSCRIPT_FEED_BYTES: usize = 8 * 1024;
+
 /// Why a recorded transcript disagrees with its recorded events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InconsistencyReason {
@@ -165,9 +172,19 @@ impl From<SseParseError> for ParseFailure {
 }
 
 /// Re-parses a recorded transcript with the recording parser.
+///
+/// The transcript is fed in bounded fragments rather than as one slice.
+/// `SseParser::pop_line` drains the front of its buffer per line, so feeding a
+/// multi-megabyte recording whole would make start-up quadratic; recording
+/// feeds bounded network chunks for the same reason. A fragment can split a
+/// UTF-8 character or a CRLF, and the parser holds the partial line until its
+/// terminator arrives, so the split cannot change the parsed events.
 fn parse_transcript(raw_transcript: &[u8]) -> Result<Vec<StreamEvent>, ParseFailure> {
     let mut parser = SseParser::default();
-    let mut events = parser.feed(raw_transcript)?;
+    let mut events = Vec::new();
+    for fragment in raw_transcript.chunks(TRANSCRIPT_FEED_BYTES) {
+        events.extend(parser.feed(fragment)?);
+    }
     events.extend(parser.finish()?);
     Ok(events)
 }

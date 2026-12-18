@@ -13,7 +13,7 @@ use crate::{
     protocol::CHAT_COMPLETIONS_PROTOCOL_ID,
     replay::{ReplayContext, ReplayService},
     replay_consistency::check_raw_transcripts,
-    replay_consistency_log::log_consistency_report,
+    replay_consistency_log::{LoggedWarnings, log_consistency_report},
 };
 
 /// Shared replay-mode application state for the inbound server.
@@ -36,7 +36,9 @@ impl ReplayAppState {
         let cassette = store.load()?;
         let interaction_count = cassette.interactions.len();
         let stream_mode = cfg.replay.stream_mode;
-        log_transcript_consistency(&cassette, cfg, stream_mode);
+        // Start-up warns but never refuses the cassette: a mismatch is a
+        // statement about which representation raw mode replays.
+        let _warnings = log_transcript_consistency(&cassette, cfg, stream_mode);
         let engine = ReplayMatchEngine::new(cassette, cfg.match_mode)?;
         info!(
             target: "spycatcher.harness.replay",
@@ -66,14 +68,21 @@ impl ReplayAppState {
 /// transcript, so a stale one cannot change what a suite observes. The check
 /// never fails start-up; it only tells an operator which representation raw
 /// mode will actually replay.
+///
+/// Returns what was emitted so a test can observe the policy without a log
+/// subscriber; start-up ignores the value.
 fn log_transcript_consistency(
     cassette: &crate::cassette::Cassette,
     cfg: &HarnessConfig,
     stream_mode: StreamReplayMode,
-) {
+) -> LoggedWarnings {
     if stream_mode != StreamReplayMode::RawTranscript {
-        return;
+        return LoggedWarnings::default();
     }
     let report = check_raw_transcripts(cassette);
-    log_consistency_report(&report, &cfg.cassette_name);
+    log_consistency_report(&report, &cfg.cassette_name)
 }
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod tests;

@@ -75,7 +75,11 @@ async fn seventy_kibibyte_transcript_stays_frame_aligned() {
             .count(),
         "one frame per blank line, past the eager limit as before it",
     );
-    assert_eq!(concatenated(&frames), transcript);
+    assert_eq!(
+        concatenated(&frames),
+        transcript,
+        "past the eager limit the frames must still rebuild the recorded bytes",
+    );
 }
 
 #[rstest]
@@ -166,9 +170,14 @@ async fn rendered_body_equals_the_transcript_byte_for_byte() {
 #[case::lf_blank_line(b"data: a\n\n", true)]
 #[case::crlf_blank_line(b"data: a\r\n\r\n", true)]
 #[case::lone_cr_blank_line(b"data: a\r\r", true)]
-#[case::single_frame_is_still_aligned(b"data: a\n\n", true)]
+#[case::blank_line_after_crlf(b"data: a\r\n\r", true)]
+#[case::lf_before_crlf(b"data: a\n\r\n", true)]
+#[case::single_line_feed(b"\n", true)]
+#[case::single_crlf(b"\r\n", true)]
 #[case::truncated_event(b"data: a", false)]
-#[case::truncated_after_cr(b"data: a\r\n\r", true)]
+#[case::lf_terminated_but_undispatched(b"data: a\n", false)]
+#[case::crlf_terminated_but_undispatched(b"data: a\r\n", false)]
+#[case::cr_terminated_but_undispatched(b"data: a\r", false)]
 #[case::empty(b"", false)]
 fn final_frame_dispatch_detection_reads_the_transcript_boundary(
     #[case] transcript: &[u8],
@@ -177,7 +186,7 @@ fn final_frame_dispatch_detection_reads_the_transcript_boundary(
     assert_eq!(
         is_final_frame_a_dispatch(transcript),
         expected,
-        "the diagnostic must reflect whether {:?} ends a line",
+        "a transcript dispatches only when its final line is blank: {:?}",
         String::from_utf8_lossy(transcript),
     );
 }

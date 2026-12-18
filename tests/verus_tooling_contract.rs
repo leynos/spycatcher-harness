@@ -66,17 +66,32 @@ fn checksum_file_covers_the_configured_archive() {
     );
 }
 
+#[test]
+fn checksum_row_must_name_the_archive_exactly() {
+    let version = Pin("0.2026.12.13.c2ee748".to_owned());
+    let digest = "a".repeat(64);
+    let stale = Pin(format!(
+        "{digest}  verus-0.2026.12.13.c2ee748-x86-linux.zip.old\n"
+    ));
+
+    assert_eq!(
+        checksum_problem(&version, &stale),
+        Some("no checksum row for verus-0.2026.12.13.c2ee748-x86-linux.zip".to_owned()),
+        "a longer file name that contains the archive name must not match",
+    );
+}
+
 /// Names what is wrong with the checksum file, or `None` when it is valid.
+///
+/// A `sha256sum` row is a digest and a file name. The name field must equal the
+/// archive name exactly: a substring search would accept a row for a different
+/// archive whose name merely contains this one, such as a `.zip.old` leftover,
+/// and the installer would then check the wrong digest.
 fn checksum_problem(version: &Pin, checksums: &Pin) -> Option<String> {
     let expected_name = format!("verus-{}-x86-linux.zip", version.trimmed());
-    let checksum_text = &checksums.0;
-    let Some(row) = checksum_text
-        .lines()
-        .find(|line| line.contains(&expected_name))
-    else {
+    let Some(digest) = checksum_row(&checksums.0, &expected_name) else {
         return Some(format!("no checksum row for {expected_name}"));
     };
-    let digest = row.split_whitespace().next().unwrap_or_default();
     if digest.len() != 64 {
         return Some(format!(
             "{expected_name} digest is not 64 characters: {digest:?}"
@@ -91,6 +106,21 @@ fn checksum_problem(version: &Pin, checksums: &Pin) -> Option<String> {
         ));
     }
     None
+}
+
+/// Returns the digest of the row whose file name equals `expected_name`.
+///
+/// `sha256sum` writes two spaces before a text-mode name and `*` before a
+/// binary-mode one; both spellings name the same file, so the marker is
+/// stripped before the comparison.
+fn checksum_row<'a>(checksums: &'a str, expected_name: &str) -> Option<&'a str> {
+    checksums.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let digest = fields.next()?;
+        let field = fields.next()?;
+        let name = field.strip_prefix('*').unwrap_or(field);
+        (name == expected_name).then_some(digest)
+    })
 }
 
 #[test]
@@ -198,6 +228,30 @@ fn verus_is_not_part_of_the_fast_local_gate() {
         None,
         "the proof and client targets must stay out of `all`",
     );
+}
+
+#[test]
+fn the_proof_targets_do_not_take_over_the_default_goal() {
+    let makefile = Makefile(read("Makefile").expect("read the Makefile"));
+    assert_eq!(
+        default_goal_problem(&makefile),
+        None,
+        "a bare `make` must not install proof tooling",
+    );
+}
+
+/// Names the target a bare `make` would run, if it is not the intended one.
+///
+/// The proof targets sit above the rest of the file so their install
+/// instructions stay beside the pins they describe. Without an explicit
+/// default, GNU Make would take the first target, so `make` with no arguments
+/// would download and install the verifier.
+fn default_goal_problem(makefile: &Makefile) -> Option<String> {
+    const INTENDED: &str = ".DEFAULT_GOAL := test-workflow-contracts";
+    if makefile.0.lines().any(|line| line.trim() == INTENDED) {
+        return None;
+    }
+    Some(format!("Makefile does not set `{INTENDED}`"))
 }
 
 /// Names a proof or client target that `all` would run, if any.

@@ -53,5 +53,9 @@ fn concurrent_sequential_replay_consumes_duplicate_hashes_once_each() {
             .collect::<Vec<_>>(),
         "each duplicate request should replay one distinct recorded response",
     );
-    assert_eq!(service.counters(), (8, 0));
+    assert_eq!(
+        service.counters(),
+        (8, 0),
+        "all eight concurrent requests must be served without a mismatch",
+    );
 }

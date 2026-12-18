@@ -64,6 +64,8 @@ const STREAMING_REQUEST: &[u8] =
 ]
 #[case::unicode("unicode_separators", &["line"])
 ]
+#[case::cr_only("cr_only", &["A", "B"])
+]
 #[tokio::test]
 async fn raw_replay_is_transparent_to_eventsource_stream(
     #[case] fixture_name: &'static str,
@@ -171,7 +173,7 @@ async fn raw_replay_transparency_holds_for_a_transcript_past_the_eager_limit() -
 
     assert_eq!(
         record_view.len(),
-        1_500,
+        http_request::LARGE_FIXTURE_EVENTS,
         "the large fixture dispatches one event per data line",
     );
     assert_eq!(
@@ -225,6 +227,8 @@ async fn eventsource_stream_reads_the_same_events_from_one_chunk_and_single_byte
         "crlf_event_field",
         "multiline_interleaved_comment",
         "sticky_id",
+        "unicode_separators",
+        "cr_only",
     ] {
         let fixture = Fixture::load(name)?;
         let whole = events_of(fixture.transcript.clone()).await?;

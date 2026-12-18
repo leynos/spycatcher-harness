@@ -664,6 +664,19 @@ module free of types Verus cannot include, and keep the kernel's body inside
 change requires new ghost annotations, extend `src/sse_frames_macros.rs` rather
 than introducing a second expansion shape.
 
+The proof tooling is pinned in `tools/verus/VERSION`, `tools/verus/SHA256SUMS`,
+and `tools/rust-prover-tools/REF`. A developer runs `make verus-install` once
+(it downloads the pinned release through `rust-prover-tools`); afterwards
+`make verus` attempts `verus/lib.rs`, `make verus-selftest` requires the
+deliberately false `verus/smoke.rs` to be rejected, and `make verus-mutation`
+applies the three kernel mutants and requires each to fail with its predicate
+named. `make verus` currently reports `3 verified, 7 errors`, so
+`make verus-mutation` refuses to run its mutants and instead reports the
+failing baseline as `EP-M4` work. `make verus-selftest` passes already, because
+the scaffold compiles even where the proof does not discharge. None of these
+targets runs in `make all`, and no CI workflow runs them while ADR 0005 is
+Proposed.
+
 `src/server/replay_transcript.rs` is the Axum adapter. It converts the recorded
 bytes to `Bytes` once, calls the kernel, and yields `bytes.slice(start..end)`
 per frame, so slicing copies nothing. Frame ends are computed after the replay
@@ -683,6 +696,43 @@ verification-style tooling can ignore OpenRouter keep-alive comment drift
 without changing recorded data events. Replay request matching remains based on
 canonical request hashes; stream-event canonicalization is a helper for
 consumers that explicitly compare stream transcripts.
+
+#### Representative streaming clients
+
+`tests/fixtures/sse_transcripts/*.sse` are byte-exact recorded bodies, ten
+fixtures plus a generated large one. `tests/fixtures/sse_transcripts/README.md`
+is the table that says what each pins; treat it as the index when adding a
+fixture. `.gitattributes` marks the directory `-text`, so Git never normalizes
+a carriage return in a fixture.
+
+`tests/sse_client_compat.rs` is the Rust client oracle. `eventsource-stream`
+0.2.3 stands in for the `async-openai` and `reqwest-eventsource` stack.
+`tests/sse_client_compat/support.rs` owns the record-then-replay plumbing
+(`Fixture`, `new_recorded_cassette`, `start_stub_upstream`,
+`start_record_harness`, `start_replay_harness`) and is shared with the other
+two suites by a `#[path]` include. Each fixture is checked for transparency,
+content, and mode contrast; `crlf_event_field` carries the contrast assertion
+because parsed mode loses its `event:` field. Before a fixture is used as an
+oracle,
+`eventsource_stream_reads_the_same_events_from_one_chunk_and_single_bytes`
+proves its view does not depend on chunking.
+
+`tests/raw_transcript_wire_framing.rs` is the only place HTTP chunk framing is
+asserted. It writes a literal HTTP/1.1 request over a `TcpStream`, decodes the
+chunked body itself, and compares payloads with frames written out by hand, so
+a test cannot agree with a wrong kernel by asking the kernel where the
+boundaries are. It also replays a cassette whose recorded headers carry a
+conflicting `content-length` and `transfer-encoding`, and asserts on the socket
+that only the adapter's chunked framing reaches the client.
+
+`tests/sse_python_client.rs` drives the official SDK through a
+record-then-replay round trip (D13), so each cassette holds exactly the request
+the pinned SDK sends. It is `#[ignore]`d because it needs `uv` and, on first
+run, network access; run it with `make test-sse-clients`, which CI invokes
+separately. Its expectations are recorded from the pinned SDK's own output, one
+row per fixture in `sdk_content_problem`, and it additionally requires the
+parsed-mode view to equal the raw-mode view: canonical re-serialization changes
+line endings, spacing, and dropped fields, none of which the SDK observes.
 
 #### Request timeout
 

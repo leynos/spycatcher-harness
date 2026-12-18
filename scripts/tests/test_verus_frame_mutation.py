@@ -22,6 +22,9 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = SCRIPTS_DIR.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+# The gate is a sibling script rather than an installed package, so its
+# directory has to join `sys.path` first; that ordering is why the import
+# cannot sit with the others at the top of the file.
 import verus_frame_mutation as gate  # noqa: E402
 
 
@@ -206,6 +209,47 @@ class BaselineDiagnosisTests(unittest.TestCase):
         """A zero-error results line passes the baseline guard."""
         problem = self.run_baseline("verification results:: 13 verified, 0 errors")
         self.assertIsNone(problem, "a verifying baseline must let the mutants run")
+
+    def test_multi_digit_error_counts_are_not_read_as_zero(self) -> None:
+        """A count such as 10 or 20 must not match a zero-error test."""
+        for count in (10, 20):
+            with self.subTest(count=count):
+                problem = self.baseline_diagnostic(
+                    f"verification results:: 3 verified, {count} errors"
+                )
+                self.assertIn("EP-M4", problem)
+
+
+class ErrorCountTests(unittest.TestCase):
+    """The verifier's error count is parsed exactly, not substring-matched."""
+
+    def test_counts_are_read_as_integers(self) -> None:
+        """Each reported count yields that number, not a truthiness flag."""
+        for count in (0, 1, 7, 10, 20):
+            with self.subTest(count=count):
+                output = f"verification results:: 3 verified, {count} errors"
+                self.assertEqual(gate.reported_errors(output), count)
+
+    def test_output_without_a_result_line_reports_nothing(self) -> None:
+        """A compile error or a missing verifier yields ``None``."""
+        self.assertIsNone(gate.reported_errors("error: verus binary not found"))
+
+    def test_a_mutant_with_ten_errors_is_rejected(self) -> None:
+        """Ten errors count as failures, so the mutant is accepted as rejected."""
+        with tempfile.TemporaryDirectory() as raw:
+            with runner_environment(
+                str(
+                    fake_prover(
+                        Path(raw),
+                        "verification results:: 3 verified, 10 errors; "
+                        "frames_sound at the end of the body",
+                    )
+                )
+            ):
+                problem = gate.check_mutation(REPOSITORY_ROOT, gate.MUTATIONS[0])
+        self.assertIsNone(
+            problem, "a mutant with ten errors and the named predicate must pass"
+        )
 
 
 if __name__ == "__main__":

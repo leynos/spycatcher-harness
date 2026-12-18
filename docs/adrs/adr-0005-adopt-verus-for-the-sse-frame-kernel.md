@@ -94,8 +94,8 @@ desynchronizes at some larger length is invisible to both.
   every pull request with a fifteen-minute timeout, caches `.verus` by the pin,
   and cancels superseded pull-request runs.
 - Keep `make verus` out of `make all`, `make test`, and `make lint`. The proof
-  needs a separate toolchain and solver; it is mandatory for merge, not part of
-  the fast local loop.
+  needs a separate toolchain and solver; once it verifies it becomes mandatory
+  for merge, but it stays outside the fast local loop.
 
 ## What is and is not proved
 

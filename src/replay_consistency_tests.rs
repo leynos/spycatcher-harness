@@ -104,7 +104,54 @@ fn non_stream_interactions_are_skipped() {
         report.checked, 0,
         "non-stream interactions are not examined"
     );
-    assert_eq!(report.inconsistent_count(), 0);
+    assert_eq!(
+        report.inconsistent_count(),
+        0,
+        "a cassette with nothing examined cannot report an inconsistency",
+    );
+}
+
+/// A transcript far larger than the feed fragment stays consistent.
+#[rstest]
+fn a_large_transcript_is_parsed_across_many_fragments() {
+    let events = 10_000;
+    let transcript = "data: chunk\n\n".repeat(events);
+    let recorded = vec![data("chunk"); events];
+
+    let cassette = cassette_with_streams(vec![stream(transcript.as_bytes(), recorded)]);
+
+    let report = check_raw_transcripts(&cassette);
+
+    assert_eq!(
+        report.inconsistent_count(),
+        0,
+        "a transcript spanning many feed fragments must parse to its recorded events",
+    );
+    assert_eq!(
+        report.checked, 1,
+        "the large interaction is still examined exactly once",
+    );
+}
+
+/// A multi-byte character split by a fragment boundary still parses.
+#[rstest]
+#[case::straddling_the_boundary(TRANSCRIPT_FEED_BYTES - 7)]
+#[case::ending_before_the_boundary(TRANSCRIPT_FEED_BYTES - 8)]
+#[case::starting_on_the_boundary(TRANSCRIPT_FEED_BYTES - 6)]
+fn a_utf8_character_split_across_fragments_is_consistent(#[case] head_len: usize) {
+    let head = "a".repeat(head_len);
+    let payload = format!("{head}\u{e9}");
+    let transcript = format!("data: {payload}\n\n");
+
+    let cassette = cassette_with_streams(vec![stream(transcript.as_bytes(), vec![data(&payload)])]);
+
+    let report = check_raw_transcripts(&cassette);
+
+    assert_eq!(
+        report.inconsistent_count(),
+        0,
+        "a character split by the {head_len}-byte prefix must still parse",
+    );
 }
 
 #[rstest]

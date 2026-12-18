@@ -189,8 +189,9 @@ Read these before starting. Each is cited where it matters below.
   `verus-selftest`, `verus-mutation`, and `test-sse-clients`; a new
   `.github/workflows/verus.yml`; a `.gitattributes` entry marking SSE fixtures
   as binary; and a uv cache step in `.github/workflows/ci.yml`. `make verus`
-  stays out of `make all`, `make test`, and `make lint`, but its workflow runs
-  on every pull request without a path filter.
+  stays out of `make all`, `make test`, and `make lint`. The planned workflow
+  runs on every pull request without a path filter; it ships only with `EP-M4`,
+  which is deferred, so no hosted gate runs the proof today.
 - The binary's lifecycle must not change. `spycatcher-harness replay` starts
   and immediately shuts down today (`run_harness` in
   `src/bin/spycatcher_harness.rs`), so tests that need a serving harness use
@@ -317,8 +318,10 @@ file-level plan in `Plan of work`.
 - Risk: the Verus workflow becomes flaky and is waived, and later edits to the
   kernel by task `3.1.1` break the proof unnoticed. Severity: medium.
   Likelihood: medium. Mitigation: cache by pinned version, 15-minute job
-  timeout, run on every pull request without a path filter, and an ADR 0005
-  rule that a failing proof blocks merge.
+  timeout, and run on every pull request without a path filter. That workflow
+  and the ADR 0005 rule that a failing proof blocks merge are part of `EP-M4`,
+  which is deferred, so neither is in force at this head; the executable kernel
+  tests are what guard the kernel meanwhile.
 - Risk: the 400-line limit forces splits of `src/replay.rs` (338 lines) or
   `src/cli/mod.rs` (343 lines). Severity: low. Likelihood: medium. Mitigation:
   new logic goes into new focused modules (`src/sse_frames.rs`,
@@ -348,7 +351,10 @@ file-level plan in `Plan of work`.
 - [x] (2026-12-17 00:30Z) `EP-M1` raw-transcript replay in the library, with
   the frame kernel. Evidence: `cargo nextest run sse_frames` and
   `replay_consistency` pass (30 and 16 tests); exhaustive three-way agreement
-  covers 88,573 inputs; both negative controls reject the mutants they target.
+  covers 88,573 inputs; both negative controls reject the mutants they target;
+  `replay::tests` drives `ReplayAppState::from_config` with an inconsistent
+  cassette and with a consistent one, so the start-up warning policy is
+  observed at the entry point an operator uses.
 - [x] (2026-12-17 00:35Z) `EP-M2` configuration layering and binary wiring.
   Evidence: `cli_layering_unit` (35) and `harness_cli_layering_bdd` (12) pass,
   plus `binary_stream_mode_e2e` (5).
@@ -374,16 +380,99 @@ file-level plan in `Plan of work`.
   exhaustive, property, and example evidence of `EP-M1` stands". The Verus
   targets stay developer tools, ADR 0005 is Proposed rather than Accepted, and
   no CI workflow runs the proof, so an incomplete proof blocks no merge.
-- [ ] `EP-M5` documentation, ADRs, and roadmap closure. ADRs, design, users',
-  developers' and testing guides, and contents are written; the roadmap tick
-  waits on this milestone's acceptance evidence.
+- [x] (2026-12-17) `EP-M5` documentation, ADRs, and roadmap closure. ADR 0004
+  records the mode and framing decisions plus the `EP-M0` question 5
+  measurement and the `format_version` 2 trigger it fires; ADR 0005 records the
+  Verus decision, bridges, pins, gates, and what is and is not proved, as
+  Proposed. The design document describes both modes, frame alignment, the 501
+  rule, the start-up consistency warning, the kernel's model and
+  postconditions, and the cassette-size risk. The users' guide documents the
+  four-layer selection, the lone-CR and client-quirk limitations, chunked
+  framing, the authority of `raw_transcript`, and the cassette-size note; the
+  developers' guide documents the kernel's scope and re-use policy, the
+  consistency check, the metric label, the Verus workflow and inventory, and
+  the client suites; the testing guide lists the new dev dependencies, the
+  fixtures, the exhaustive small-scope test, the generator module, and
+  `make test-sse-clients`; `docs/contents.md` indexes both ADRs. Roadmap
+  `2.1.3` and its three criteria are ticked, and `2.2.1`'s redaction criterion
+  stays unchecked. A final search of `docs` outside the execplans for "2.1.3",
+  "byte-faithful", and "not byte" finds only the historical statements that
+  remain true.
+- [x] (2026-12-17) Review repair round. CodeRabbit's formal review of `9780b97`
+  raised 24 inline findings and four pre-merge warnings. Every finding was
+  verified against the tree before repair. Two functional defects were real:
+  `is_final_frame_a_dispatch` reported true for `data: a\n`, whose line is
+  terminated but never dispatched, and `large_fixture()` produced 31,890 bytes,
+  below the 64 KiB eager limit its tests are named for. The checksum contract
+  matched a file name by substring, so a `.zip.old` row would satisfy it. The
+  rest were diagnostics, docstring style, a stale design statement, a stray
+  Makefile default goal, and the BDD entrypoint name, which is now
+  `stream_replay_modes_bdd.rs` as the plan states. The start-up warning tests
+  moved from `TempDir` to `target/` because the capability-rooted store refuses
+  a path outside the crate root.
+- [x] (2026-12-17) Second repair round, from the Codex inline review. Two
+  further defects were real. `run_python_sdk` bounded the SDK child with
+  `timeout` around `spawn_blocking`, which cancels neither the closure nor the
+  child and is awaited by the runtime at shutdown, so a wedged `uv` could
+  outlive its deadline; the child is now owned, drained by reader threads,
+  polled, and killed and reaped at the deadline, with a test that wedges a
+  child and asserts the bound. `parse_transcript` fed a whole recorded
+  transcript to `SseParser` at once, whose per-line `drain` makes that
+  quadratic; it now feeds 8 KiB fragments, as recording feeds network chunks,
+  with tests for a 10,000-event transcript and for a multi-byte character split
+  three ways across the fragment boundary.
+- [x] (2026-12-17) Third repair round, from the whole-plan completeness
+  assessment `EPM-2-1-3-20261217110435`. Six findings, all verified against the
+  tree. The final-frame diagnostic now requires a blank line, so `data: a\n` no
+  longer reports a dispatch. The client oracle gained the `sticky_id`,
+  `cr_only`, and `unicode_separators` Python cases, `cr_only` in the
+  `eventsource-stream` table, both quirk fixtures in the chunk-invariance loop,
+  and a parsed-mode comparison. `multiline_interleaved_comment.sse` now really
+  interleaves its comment between the two data lines, and the wire test's
+  handwritten frames and the fixture README follow. `L-FRAME-ALIGNMENT`'s
+  deferred-CR clause is now asserted: one parser is fed frame by frame, each
+  frame must defer exactly the dispatches its own trailing terminator holds
+  back, and `deferred_dispatch_count` is pinned by a named test. A wire-level
+  case replays a cassette whose recorded headers carry a conflicting
+  `content-length` and `transfer-encoding` and asserts the socket carries only
+  chunked framing. The mutation gate parses its error count exactly. ADR 0004
+  gains the `EP-M0` question 5 measurement: a 1,048,630-byte transcript
+  serializes to 20,905,733 bytes (19.94 bytes per transcript byte), and three
+  raw-mode `start_harness` loads took 35.1 s, 33.8 s and 33.7 s in the test
+  profile and 31.0 s, 30.8 s and 30.9 s in the release profile, so the cost is
+  the unbuffered read rather than code generation. The load-time half of the
+  `format_version` 2 trigger has therefore fired, and the design document's
+  risk list records that. The structured-transcript generator moved to
+  `src/sse_frames_transcript.rs`, so the property module stays under the
+  400-line limit and `cs review` reports 10.00 for every changed Rust and
+  Python file.
 
 ## Surprises & discoveries
+
+- Decision (2026-12-17): no `trybuild` suite covers
+  `verified_kernel_function!`, although the repository asks for compile-time
+  tests where macro expansion contracts are relevant. The macro has two arms
+  selected by `cfg(verus_keep_ghost)`, and each is compiled by the only driver
+  that can select it: Cargo compiles the plain arm in every build, test and doc
+  run, and the pinned Verus driver compiles the ghost arm, which is why
+  `make verus` reports solver results rather than parser errors. A `trybuild`
+  fixture runs under Cargo, so it can reach the plain arm only, duplicating a
+  compilation that already happens; reaching the ghost arm would need the Verus
+  driver, which is not a Cargo test harness. The macro is also crate-private,
+  so a fixture would have to widen its visibility, and an accepted-attribute
+  mismatch is already rejected by the real kernel: the macro matches every
+  attribute literally, so a kernel carrying a different one fails to expand in
+  the normal build. Evidence: `9780b97` compiles under both drivers, and
+  `make verus` reports `3 verified, 7 errors`, which is proof the ghost
+  expansion parsed and type-checked.
 
 - Observation (2026-12-17): the measured delta exceeds three plan tolerances.
   Against the live base `d88575d`, `git diff --numstat` reports 88 non-plan
   files (limit 60), 6,636 added and 250 deleted lines, with 5,741 net code
-  lines (limit 3,600) and 544 net documentation lines. Evidence: the same
+  lines (limit 3,600) and 544 net documentation lines. Counting the untracked
+  additions too, the final head changes 94 non-plan files and adds about 7,750
+  net code lines and 683 net documentation lines; the earlier figures are kept
+  as the record at the time of the first measurement. Evidence: the same
   command CodeRabbit cited, excluding this plan. Impact: the plan directs an
   escalation rather than silent acceptance. The excess is real work the plan
   itself specifies - the exhaustive three-way kernel enumeration, the wire
@@ -632,7 +721,12 @@ plan's documented fallback.
   was repaired and its baseline diagnosis split into tooling versus proof. See
   `Surprises & discoveries` and ADR 0005 (Proposed).
 - `EP-M5`: ADR 0004 (mode and framing) and ADR 0005 (Verus) are written; the
-  design, users', developers' and testing guides and this plan are current.
+  design, users', developers' and testing guides and this plan are current. The
+  migration guide gains a stream-mode section, and the design document's
+  streaming-boundary bullet no longer calls byte-faithful replay a later task.
+  The `EP-M0` measurement is recorded in ADR 0004 and the design document's
+  risk list, and its outcome is that the load-time trigger for a
+  `format_version` 2 cassette encoding has fired.
 
 Reconciliation: the design document's deferral sentence and its fidelity-risk
 mitigation now describe the delivered modes; the users' guide documents the
@@ -878,9 +972,11 @@ one WHATWG dispatch point (a no-op, because the data buffer is empty) is not a
 frame end. Soundness with respect to WHATWG is unaffected.
 
 Representation relationship: the production kernel
-`crate::sse_frames::event_frame_ends(&[u8]) -> Vec<usize>` is the verified
-function itself, included into `verus/lib.rs` by `#[path]`; its slice and `Vec`
-are viewed through `vstd` as `Seq<u8>` and `Seq<usize>`. The adapter
+`crate::sse_frames::event_frame_ends(&[u8]) -> Vec<usize>` is the function the
+proof is written about, included into `verus/lib.rs` by `#[path]` rather than
+mirrored; its slice and `Vec` are viewed through `vstd` as `Seq<u8>` and
+`Seq<usize>`. `EP-M4` is deferred, so no postcondition is discharged at this
+head and the tests are the kernel's evidence (ADR 0005). The adapter
 (`src/server/replay_transcript.rs`) maps `ends` to `Bytes::slice` ranges; that
 step is tested, not proved.
 
@@ -979,11 +1075,12 @@ step is tested, not proved.
   - Domain: all strings over `{CR, LF, 'a'}` of length 0 to 10 (exhaustive);
     arbitrary bytes up to 4 KiB (property); named cases listed in `EP-M1`.
   - Artefacts: `src/sse_frames_tests.rs` (named cases and exhaustive loop),
-    `src/sse_frames_properties.rs` (properties), and the two test-only
-    oracles in `src/sse_frames_oracles.rs`: `local_oracle`, which computes
-    the sorted `D(s)` plus `n` directly from the definitions (quadratic), and
-    `sequential_oracle`, a line-by-line transliteration of the WHATWG
-    procedure written without reference to `eol_start`.
+    `src/sse_frames_properties.rs` (properties),
+    `src/sse_frames_transcript.rs` (the structured generator), and the two
+    test-only oracles in `src/sse_frames_oracles.rs`: `local_oracle`, which
+    computes the sorted `D(s)` plus `n` directly from the definitions
+    (quadratic), and `sequential_oracle`, a line-by-line transliteration of
+    the WHATWG procedure written without reference to `eol_start`.
   - Evidence: `cargo nextest run sse_frames` passes; the exhaustive test
     asserts three-way exact equality of kernel, `local_oracle`, and
     `sequential_oracle`, and asserts its own case count.
@@ -1008,8 +1105,9 @@ step is tested, not proved.
     CR-terminated line (that would fuse into one CRLF); the final line of the
     transcript is terminated by LF or CRLF only, because `SseParser::finish`
     reports a CR-terminated trailing non-blank line as incomplete.
-  - Artefact: `src/sse_frames_properties.rs`; regressions in
-    `src/sse_frames_properties.proptest-regressions`.
+  - Artefact: `src/sse_frames_properties.rs` (the clause checks) and
+    `src/sse_frames_transcript.rs` (the structured generator); regressions in
+    `proptest-regressions/sse_frames_properties.txt`.
   - Evidence: `cargo nextest run sse_frames` passes. Each terminator style is
     a separate strategy branch, so every class is generated by construction;
     multi-frame cases are guaranteed by a minimum event count of two in one
@@ -1032,7 +1130,10 @@ step is tested, not proved.
     errors and a verified count that includes `event_frame_ends`;
     `make verus-selftest` passes because `verus/smoke.rs` fails verification
     and the output shows the verifier ran; `make verus-mutation` passes because
-    each of three mutants fails, naming its predicate.
+    each of three mutants fails, naming its predicate. **This evidence is what
+    completing `EP-M4` would require and is not met at the delivered head**,
+    where `make verus` reports `3 verified, 7 errors` and the mutation gate
+    stops at its baseline guard. Only the self-test clause holds today.
   - Non-vacuity: the proof has no `requires`, so every input is in scope; the
     loop has a `decreases` clause; exec-level witnesses call
     `event_frame_ends` and prove exact results (for example `\n\n` gives
@@ -1112,10 +1213,12 @@ exhaustive check already covers, and it would add tooling of similar cost.
 Verus would create a second parser to keep in step.
 
 This deviates from the `verus` skill's on-ramp advice that a prover arrives
-only after other tools: this repository has no prover yet, and the proof gates
-pull requests from its first day. ADR 0005 records the deviation. Running the
-Verus workflow on every pull request without a path filter also serves as the
-check that the `#[path]` include still resolves.
+only after other tools: this repository has no prover yet, and the design
+brings the prover in with the kernel rather than after it. The gate that would
+make it pull requests from its first day belongs to `EP-M4`, which is deferred;
+at this head the proof is a developer tool. ADR 0005 records the deviation.
+Running the Verus workflow on every pull request without a path filter also
+serves as the check that the `#[path]` include still resolves.
 
 The proof plan is a sketch. The likely shape is a loop invariant over the scan
 position `i`, the start of the current line, and the last pushed end (tracked
@@ -1485,7 +1588,8 @@ Requirements: `GAP-DOCS-DEFERRAL`; documentation of all requirements.
 - `docs/adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md`: decision D7,
   the `#[path]` and macro bridge, pins, gates, what is and is not proved, the
   deviation from the on-ramp's "prover last" advice, the rule that a failing
-  proof blocks merge, and a note that it is unrelated to concordat ADR-0004.
+  proof blocks merge once the proof is complete, and a note that it is
+  unrelated to concordat ADR-0004.
 - `docs/spycatcher-harness-design.md`: replace both "remains roadmap task
   `2.1.3`" passages; describe both modes, frame alignment, the 501 rule, the
   start-up consistency warning, and the kernel's abstract model and
@@ -1613,8 +1717,13 @@ Quality criteria:
 
 - Tests: `make test` passes, including every new suite and every existing
   stream suite with unchanged expectations; `make test-sse-clients` passes.
-- Verification: the exhaustive, property, and negative-control tests pass;
-  `make verus`, `make verus-selftest`, and `make verus-mutation` pass.
+- Verification: the exhaustive, property, and negative-control tests pass; this
+  is the mandatory verification evidence. `make verus-selftest` must pass,
+  because it proves the verifier rejects a false proof when it runs.
+  `make verus` and `make verus-mutation` are deferred with `EP-M4`: under the
+  documented fallback an incomplete proof blocks no merge, so at the delivered
+  head `make verus` reports `3 verified, 7 errors` and `make verus-mutation`
+  stops at its baseline guard naming that incomplete proof.
 - Lint and format: `make check-fmt`, `make lint`, `make msrv-check`,
   `make markdownlint`, `make spelling`, and `make test-workflow-contracts` pass.
 - Performance: no benchmark is required. Raw replay clones the transcript once
@@ -1675,6 +1784,19 @@ The mutation gate stops at its baseline guard while `EP-M4` is open, so no
 mutant result is claimed. The other probe, red, green, and negative-control
 transcripts remain in the pull request's records rather than here.
 
+`EP-M0` question 5 measurement (2026-12-17, temporary probe deleted after the
+run; 1,048,630-byte transcript in `RawTranscript` mode):
+
+```plaintext
+cassette bytes=20905733 ratio=19.94 bytes per transcript byte
+test profile:    start_harness 35.1 s, 33.8 s, 33.7 s (three runs)
+release profile: start_harness 31.0 s, 30.8 s, 30.9 s (three runs)
+```
+
+The two profiles differ by little, so the cost is the unbuffered, byte-at-a-time
+`serde_json::from_reader` read that start-up performs twice, not code
+generation.
+
 ## Interfaces and dependencies
 
 Public (library) additions in `src/config.rs`:
@@ -1701,7 +1823,7 @@ pub struct ReplayConfig {
 Crate-internal additions:
 
 ```rust
-// src/sse_frames.rs (pure domain kernel, verified by Verus)
+// src/sse_frames.rs (pure domain kernel; its Verus proof is deferred)
 #[must_use]
 pub(crate) fn event_frame_ends(transcript: &[u8]) -> Vec<usize>;
 

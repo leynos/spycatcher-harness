@@ -206,10 +206,14 @@ impl Default for RedactionConfig {
 ///
 /// # Examples
 ///
-/// ```
+/// ```rust
 /// use spycatcher_harness::config::StreamReplayMode;
 ///
-/// assert_eq!(StreamReplayMode::default(), StreamReplayMode::ParsedEvents);
+/// assert_eq!(
+///     StreamReplayMode::default(),
+///     StreamReplayMode::ParsedEvents,
+///     "the default stream replay mode must remain ParsedEvents",
+/// );
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]

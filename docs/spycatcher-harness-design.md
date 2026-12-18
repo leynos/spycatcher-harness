@@ -173,9 +173,9 @@ Key architectural points:
     events, and timing metadata.
   - Replay mode supports recorded OpenAI-style stream responses by
     reserializing parsed stream events, preserving OpenRouter comment frames
-    and data-event ordering. Byte-faithful raw transcript replay remains a
-    later roadmap task. Comment frames are replayed but excluded from canonical
-    stream matching.
+    and data-event ordering. Byte-faithful raw transcript replay is selected
+    with `replay.stream_mode = "raw_transcript"` (ADR 0004). Comment frames are
+    replayed but excluded from canonical stream matching.
 - **Replay no-network boundary**:
   - Replay application state owns a `ReplayMatchEngine` only. It does not hold
     `UpstreamConfig`, environment-variable readers, `ReqwestUpstreamClient`,
@@ -1229,6 +1229,21 @@ avoiding time commitments.
   transcript disagrees with its events, and roadmap task `2.2.1` requires
   `verify` to reject unredacted `raw_transcript` bytes even when `events` have
   been scrubbed.
+- **Cassette size and load time for raw transcripts**: `raw_transcript` is
+  serialized as a pretty-printed JSON integer array, so it dominates cassette
+  size, and replay start-up parses the cassette twice without buffering.
+  `EP-M0` question 5 measured one representative cassette: a 1,048,630-byte
+  transcript became 20,905,733 bytes (19.94 bytes on disk per transcript byte),
+  and `start_harness` took 35.1 s, 33.8 s, and 33.7 s across three replays in
+  the test profile, and 31.0 s, 30.8 s, and 30.9 s in the release profile, on a
+  busy host. The near-identical profiles show the cost is the unbuffered,
+  byte-at-a-time `serde_json::from_reader` read that start-up performs twice,
+  not code generation. ADR 0004's trigger fires when a representative cassette
+  exceeds roughly 50 MiB or loads in more than two seconds, so the load-time
+  half has fired and a `format_version` 2 encoding (base64 or a sidecar `.sse`
+  file) is owed as follow-up work; the size half would fire at about 2.5 MiB of
+  transcript at the measured ratio. Buffered reading and a single read per
+  start-up remain recorded follow-ups too.
 - **Request drift due to metadata**: Agents may include run IDs or timestamps
   in `metadata`, breaking strict matching. Mitigation: configurable
   normalization rules with explicit ignored JSON paths and clear mismatch

@@ -11,10 +11,14 @@
 //! computed: a test that asked the kernel where the boundaries were could not
 //! detect a wrong kernel.
 
-use std::{error::Error, net::SocketAddr};
+use std::{error::Error, io::Read, net::SocketAddr};
 
+use cap_std::{ambient_authority, fs_utf8::Dir};
 use rstest::rstest;
-use spycatcher_harness::config::StreamReplayMode;
+use spycatcher_harness::{
+    cassette::{Cassette, RecordedResponse},
+    config::StreamReplayMode,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -60,8 +64,7 @@ struct WireCase {
 #[case::multiline_interleaved_comment(WireCase {
     fixture: "multiline_interleaved_comment",
     expected: vec![
-        b"data: {\"id\":\"chunk-1\",\"choices\":[{\"delta\":{\"content\":\"alpha\"}}]}\ndata: {\"id\":\"chunk-2\",\"choices\":[{\"delta\":{\"content\":\"beta\"}}]}\n\n",
-        b": OPENROUTER PROCESSING\n\n",
+        b"data: {\"id\":\"chunk-1\",\"choices\":[{\"delta\":{\"content\":\"alpha\"}}]}\n: OPENROUTER PROCESSING\ndata: {\"id\":\"chunk-2\",\"choices\":[{\"delta\":{\"content\":\"beta\"}}]}\n\n",
         b"data: {\"id\":\"chunk-3\",\"choices\":[]}\n\n",
         b"data: [DONE]\n\n",
     ],
@@ -123,7 +126,7 @@ async fn raw_replay_writes_one_chunk_per_frame_past_the_eager_limit() -> TestRes
     );
     assert_eq!(
         chunks.len(),
-        1_500,
+        http_request::LARGE_FIXTURE_EVENTS,
         "the large fixture must produce one chunk per dispatch point",
     );
     let concatenated: Vec<u8> = chunks.into_iter().flatten().collect();
@@ -132,6 +135,71 @@ async fn raw_replay_writes_one_chunk_per_frame_past_the_eager_limit() -> TestRes
         "the chunk payloads must concatenate to the recorded transcript",
     );
     Ok(())
+}
+
+#[rstest]
+#[tokio::test]
+async fn conflicting_recorded_framing_headers_do_not_reach_the_wire() -> TestResult {
+    // A cassette recorded from a buffered upstream can carry a `content-length`
+    // that describes the upstream's body, not ours, and a `transfer-encoding`
+    // that would double-frame ours. The response builder drops both, and this
+    // case observes that on the socket rather than on the builder's own value.
+    let fixture = Fixture::load("crlf_event_field")?;
+    let recorded = record_fixture(&fixture).await?;
+    let cassette = with_conflicting_framing_headers(&recorded)?;
+
+    let harness = start_replay_harness(&cassette, StreamReplayMode::RawTranscript).await?;
+    let (headers, chunks) = read_chunked_response(harness.addr).await?;
+    harness.shutdown().await?;
+
+    let lower = headers.to_ascii_lowercase();
+    assert!(
+        lower.contains("transfer-encoding: chunked"),
+        "the adapter must frame the body as chunked: {headers}",
+    );
+    assert!(
+        !lower.contains("content-length"),
+        "a recorded content-length must not survive to truncate the replayed body: {headers}",
+    );
+    let payload: Vec<u8> = chunks.into_iter().flatten().collect();
+    assert_eq!(
+        payload, fixture.transcript,
+        "dropping the recorded framing headers must leave the body intact",
+    );
+    Ok(())
+}
+
+/// Copies `recorded` into a new cassette with conflicting framing headers.
+///
+/// The recorded request, hash, and transcript are reused unchanged, so the
+/// replayed interaction still matches the request the client sends; only the
+/// response headers a real upstream would have supplied are added.
+fn with_conflicting_framing_headers(
+    recorded: &support::RecordedCassette,
+) -> Result<support::RecordedCassette, Box<dyn Error>> {
+    // The harness uses `cassette_name` verbatim as the file name, with no
+    // implicit suffix.
+    let source = recorded.directory.join(&recorded.cassette_name);
+    let root = Dir::open_ambient_dir(".", ambient_authority())?;
+    let mut file = root.open(&source)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let mut cassette = Cassette::from_reader(bytes.as_slice())?;
+    for interaction in &mut cassette.interactions {
+        if let RecordedResponse::Stream { headers, .. } = &mut interaction.response {
+            headers.push(("content-length".to_owned(), "5".to_owned()));
+            headers.push(("transfer-encoding".to_owned(), "chunked".to_owned()));
+        }
+    }
+
+    let mutated = support::RecordedCassette {
+        directory: recorded.directory.clone(),
+        cassette_name: format!("cassette_{}", uuid::Uuid::new_v4()),
+    };
+    let mut serialized = Vec::new();
+    cassette.write_to(&mut serialized)?;
+    root.write(mutated.directory.join(&mutated.cassette_name), &serialized)?;
+    Ok(mutated)
 }
 
 /// Records `fixture` through a stub upstream and returns the cassette.

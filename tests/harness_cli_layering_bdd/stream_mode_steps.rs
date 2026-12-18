@@ -51,5 +51,9 @@ fn replay_stream_mode_is(cli_layering_world: &CliLayeringWorld, stream_mode: Str
         loaded_config.replay.stream_mode, expected,
         "the scenario's higher-priority layer must select {expected:?}",
     );
-    assert_eq!(loaded_config.mode, config::Mode::Replay);
+    assert_eq!(
+        loaded_config.mode,
+        config::Mode::Replay,
+        "the replay scenario must load in replay mode",
+    );
 }

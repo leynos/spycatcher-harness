@@ -104,7 +104,11 @@ fn raw_mode_rejects_events_without_a_transcript_without_consuming_the_match() {
         .handle_chat_completions(request)
         .expect_err("the rejection must not consume the interaction");
 
-    assert_eq!(first, ReplayError::UnsupportedStream);
+    assert_eq!(
+        first,
+        ReplayError::UnsupportedStream,
+        "a recording with no transcript must be unsupported in raw mode",
+    );
     assert_eq!(
         second,
         ReplayError::UnsupportedStream,
@@ -139,7 +143,11 @@ fn raw_mode_replays_an_empty_body_when_nothing_was_recorded() {
         }),
         "an empty recording replays as an empty body, not as an error",
     );
-    assert_eq!(service.counters(), (1, 0));
+    assert_eq!(
+        service.counters(),
+        (1, 0),
+        "an empty recording must consume its interaction without a mismatch",
+    );
 }
 
 /// Returns three events matching [`CRLF_TRANSCRIPT`].

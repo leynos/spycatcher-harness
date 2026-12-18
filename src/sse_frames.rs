@@ -144,3 +144,7 @@ mod tests;
 #[cfg(test)]
 #[path = "sse_frames_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "sse_frames_transcript.rs"]
+mod transcript;

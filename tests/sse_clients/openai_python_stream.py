@@ -19,7 +19,9 @@ different set of quirks from `eventsource-stream`. Its output is a JSON
 document that the Rust test compares across the two runs:
 
 * ``chunks`` — the ``delta.content`` strings the SDK yielded, in order.
-* ``done`` — whether the SDK saw the ``[DONE]`` sentinel.
+* ``done`` — whether the ``[DONE]`` sentinel arrived at the SSE boundary. It is
+  observed separately from content, because a stream can carry one without the
+  other and iteration also ends normally at HTTP EOF.
 * ``error`` — the exception class name when streaming failed, otherwise null.
 * ``error_detail`` — the harness's error body when an HTTP error ended the run.
 
@@ -33,8 +35,9 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import cyclopts
 from openai import DefaultHttpxClient, OpenAI
@@ -46,7 +49,7 @@ MODEL = "test"
 PROMPT = "hi"
 
 
-def build_client(base_url: str) -> OpenAI:
+def _build_client(base_url: str) -> OpenAI:
     """Build an SDK client that never trusts ambient proxies or credentials."""
     return OpenAI(
         base_url=base_url,
@@ -57,7 +60,7 @@ def build_client(base_url: str) -> OpenAI:
     )
 
 
-def delta_contents(chunk: ChatCompletionChunk) -> list[str]:
+def _delta_contents(chunk: ChatCompletionChunk) -> list[str]:
     """Return the non-null content deltas in one streamed chunk."""
     return [
         choice.delta.content
@@ -66,24 +69,59 @@ def delta_contents(chunk: ChatCompletionChunk) -> list[str]:
     ]
 
 
-def collect_chunks(client: OpenAI) -> tuple[list[str], bool]:
-    """Stream one completion, returning the deltas and whether it completed.
+class _SentinelRecorder:
+    """Wraps the SDK's SSE decoder and records whether ``[DONE]`` arrived.
 
-    The SDK stops on `[DONE]`; reaching the end of iteration means the sentinel
-    was consumed, so a chunk of any shape counts as completion.
+    The SDK consumes the sentinel inside ``Stream.__stream__`` and stops
+    iterating, so a caller sees only the chunks. Iteration also ends normally at
+    HTTP EOF, so completion of the loop does not prove the sentinel arrived.
+    Recording the event on the decoder is the only place the distinction is
+    still visible.
+    """
+
+    def __init__(self, decoder: Any) -> None:
+        """Wrap ``decoder`` and start with the sentinel unobserved."""
+        self._decoder = decoder
+        self.seen = False
+
+    def iter_bytes(self, iterator: Iterator[bytes]) -> Iterator[Any]:
+        """Yield every decoded event, noting the ``[DONE]`` sentinel."""
+        for event in self._decoder.iter_bytes(iterator):
+            if event.data.startswith("[DONE]"):
+                self.seen = True
+            yield event
+
+    async def aiter_bytes(self, iterator: AsyncIterator[bytes]) -> AsyncIterator[Any]:
+        """Async counterpart of :meth:`iter_bytes`; unused by this script."""
+        async for event in self._decoder.aiter_bytes(iterator):
+            if event.data.startswith("[DONE]"):
+                self.seen = True
+            yield event
+
+
+def _collect_chunks(client: OpenAI) -> tuple[list[str], bool]:
+    """Stream one completion, returning the content deltas and ``[DONE]`` receipt.
+
+    Content and the sentinel are observed independently: a stream can carry
+    content without a sentinel, and a sentinel without content. The Rust oracle
+    compares both fields, so dropping only ``[DONE]`` in replay is visible.
     """
     stream = client.chat.completions.create(
         model=MODEL,
         messages=[{"role": "user", "content": PROMPT}],
         stream=True,
     )
+    # The decoder is read when iteration starts, so substituting the recorder
+    # here still observes every event the SDK decodes for this stream. The SDK
+    # has no public seam for this: ``[DONE]`` is consumed inside ``__stream__``
+    # and never reaches the caller.
+    recorder = _SentinelRecorder(stream._decoder)
+    stream._decoder = recorder
     deltas: list[str] = []
-    completed = False
     for chunk in stream:
         if isinstance(chunk, ChatCompletionChunk):
-            deltas.extend(delta_contents(chunk))
-            completed = True
-    return deltas, completed
+            deltas.extend(_delta_contents(chunk))
+    return deltas, recorder.seen
 
 
 @app.default
@@ -92,7 +130,20 @@ def main(
     base_url: Annotated[str, cyclopts.Parameter(required=True)],
     output: Path,
 ) -> None:
-    """Run one streamed completion and write the observed result as JSON."""
+    """Run one streamed completion and write the observed result as JSON.
+
+    Parameters
+    ----------
+    base_url : str
+        Root the SDK is pointed at, including the ``/v1`` suffix.
+    output : pathlib.Path
+        File the JSON result is written to, replacing any existing file.
+
+    Notes
+    -----
+    A streaming failure is recorded in the result rather than raised, so the
+    Rust oracle can compare a named failure across the record and replay runs.
+    """
     result: dict[str, object] = {
         "chunks": [],
         "done": False,
@@ -100,12 +151,12 @@ def main(
         "error_detail": None,
     }
     try:
-        chunks, done = collect_chunks(build_client(base_url))
+        chunks, done = _collect_chunks(_build_client(base_url))
         result["chunks"] = chunks
         result["done"] = done
     except Exception as error:  # noqa: BLE001 - the class name is the evidence
         result["error"] = type(error).__name__
-        result["error_detail"] = describe_error(error)
+        result["error_detail"] = _describe_error(error)
 
     output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if result["error"] is not None:
@@ -113,8 +164,20 @@ def main(
     print(json.dumps(result, sort_keys=True))
 
 
-def describe_error(error: BaseException) -> str:
-    """Return the response body when the SDK failed on an HTTP status."""
+def _describe_error(error: BaseException) -> str:
+    """Return the response body when the SDK failed on an HTTP status.
+
+    Parameters
+    ----------
+    error : BaseException
+        Exception the SDK raised while streaming.
+
+    Returns
+    -------
+    str
+        The HTTP response body when the exception carries one, otherwise the
+        exception's own string form.
+    """
     response = getattr(error, "response", None)
     if response is None:
         return str(error)

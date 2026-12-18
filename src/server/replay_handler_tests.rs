@@ -86,7 +86,11 @@ async fn build_replay_response_streams_a_transcript_with_event_stream_content_ty
 
     let built = build_replay_response(response, &labels());
 
-    assert_eq!(built.status(), StatusCode::OK);
+    assert_eq!(
+        built.status(),
+        StatusCode::OK,
+        "a replayed stream must be served with the recorded 200 status",
+    );
     assert_eq!(
         built.headers().get(CONTENT_TYPE),
         Some(&HeaderValue::from_static("text/event-stream")),

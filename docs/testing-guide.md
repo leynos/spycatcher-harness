@@ -73,8 +73,16 @@ entrypoint, and optional suite-local step, world, fixture, and helper modules.
 - `src/sse_frames_properties.rs` — properties over arbitrary bytes (frames
   concatenate to the input, postconditions hold, oracles agree, byte-class
   invariance, frame count bounded by terminator count) and a refinement
-  property over structured transcripts: every frame parses on its own and the
-  per-frame events concatenate to the whole transcript's events.
+  property over structured transcripts: every frame parses on its own, the
+  per-frame events concatenate to the whole transcript's events, and one parser
+  fed frame by frame releases each event on the frame that produced it, or
+  exactly one feed later for a frame ending in a lone CR. The CR style
+  generates a lone-CR blank line at every non-final event end, so that deferred
+  dispatch occurs by construction rather than by chance.
+- `src/sse_frames_transcript.rs` — the structured-transcript generator the
+  refinement property consumes: one terminator style (LF, CRLF, CR, or mixed),
+  at least two events, and the rules that keep every generated transcript
+  parseable, so a failure names a transcript shape rather than a random blob.
 - `verus/lib.rs` — the intended deductive proof for all lengths, plus
   `verus/sse_frames_witnesses.rs`. The scaffold compiles under Verus and
   `make verus` reports `3 verified, 7 errors`; the failures are the witnesses'
@@ -98,6 +106,16 @@ written out by hand.
 The OpenAI Python SDK check is `tests/sse_python_client.rs`, ignored by
 `make test` because it needs `uv` and network access on first run. Run it with
 `make test-sse-clients`; CI does so separately from the main suite.
+
+`tests/sse_clients/openai_python_stream.py` reports the SDK's view as JSON. Its
+`chunks` field lists the `delta.content` strings and its `done` field records
+whether the `[DONE]` sentinel reached the SSE boundary. The two are observed
+separately, because the SDK stops on the sentinel and also ends iteration
+normally at HTTP EOF, so completing the loop would otherwise be mistaken for
+receiving `[DONE]`. The script therefore reads the event stream through a thin
+wrapper around the SDK's own decoder; the pin is `openai==3.71.0`. The
+`content_without_done` and `done_without_content` fixtures exist so each half
+is exercised alone, and the Rust oracle compares `done` as well as `chunks`.
 
 ## Running tests
 

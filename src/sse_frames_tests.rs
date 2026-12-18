@@ -13,13 +13,16 @@ use pretty_assertions::assert_eq as assert_eq_pretty;
 use rstest::rstest;
 
 use super::*;
-use crate::sse_frames::oracles::{
-    PREDICATE_GAP_FREE,
-    PREDICATE_SOUND,
-    PREDICATE_TERMINATED,
-    frame_violation,
-    local_oracle,
-    sequential_oracle,
+use crate::sse_frames::{
+    oracles::{
+        PREDICATE_GAP_FREE,
+        PREDICATE_SOUND,
+        PREDICATE_TERMINATED,
+        frame_violation,
+        local_oracle,
+        sequential_oracle,
+    },
+    properties::{alignment_violation, deferred_dispatch_count},
 };
 
 /// Largest exhaustive input length, in bytes.
@@ -92,7 +95,11 @@ fn long_input_scans_far_from_the_start() {
     transcript.extend_from_slice(b"\n\n");
     let length = transcript.len();
 
-    assert_eq!(event_frame_ends(&transcript), vec![1, length]);
+    assert_eq!(
+        event_frame_ends(&transcript),
+        vec![1, length],
+        "the scanner must keep its state across the long payload",
+    );
 }
 
 #[rstest]
@@ -104,6 +111,75 @@ fn every_line_feed_is_its_own_frame() {
     // `elements_are!` reports the first differing position and both values,
     // which a vector equality on a thousand entries buries.
     assert_that!(ends, elements_are![eq(&1), eq(&2), eq(&3), eq(&4)]);
+}
+
+#[rstest]
+fn mutant_kernel_reporting_every_line_end_fails_alignment() {
+    // Splitting a two-line event at its inner line end leaves the first frame
+    // holding a data field with no blank line. Fresh-parsed alone, that frame
+    // is incomplete, so the property's per-frame clause rejects the mutant.
+    let transcript = b"data: a\ndata: b\n\n";
+
+    let violation = alignment_violation(transcript, &every_line_end(transcript));
+
+    assert!(
+        violation
+            .as_deref()
+            .is_some_and(|reason| reason.contains("must parse alone")),
+        "splitting a two-line event at its inner line end must fail the per-frame parse, got \
+         {violation:?}",
+    );
+}
+
+#[rstest]
+fn cr_terminated_frames_defer_exactly_one_dispatch() {
+    // The deferred-dispatch clause is only meaningful if a frame really does
+    // defer, so pin the measurement on the shape the CR style generates: two
+    // events whose blank lines are lone CRs, with the final blank line an LF so
+    // the transcript is complete.
+    let transcript = b"data: a\r\rdata: b\n\n";
+    let first_frame = transcript
+        .get(..9)
+        .expect("the first frame is the 9-byte CR-terminated event");
+
+    // The kernel's first frame is `data: a\r\r`: the data line's CR, then the
+    // blank line's CR, which the parser cannot resolve until the next byte.
+    assert_eq!(
+        event_frame_ends(transcript),
+        vec![9, 18],
+        "the CR-terminated event must end its own frame",
+    );
+    assert_eq!(
+        deferred_dispatch_count(first_frame),
+        Some(1),
+        "a frame ending in a lone CR must hold back exactly its blank-line dispatch",
+    );
+    assert_eq!(
+        deferred_dispatch_count(b"data: a\n\n"),
+        Some(0),
+        "a frame ending in an LF has nothing left for finish",
+    );
+}
+
+#[rstest]
+fn alignment_accepts_a_final_frame_that_ends_in_a_lone_cr() {
+    // The kernel may end the final frame at a transcript whose blank line is a
+    // lone CR. Nothing follows it, so the parser's `finish` releases the event
+    // the trailing CR held back, and the clause must count that as deferred
+    // rather than as a boundary that crossed an event.
+    let transcript = b"data: a\r\r";
+    let ends = event_frame_ends(transcript);
+
+    assert_eq!(
+        ends,
+        vec![9],
+        "a CR-terminated final event must end its frame",
+    );
+    assert_eq!(
+        alignment_violation(transcript, &ends),
+        None,
+        "a final lone-CR frame must satisfy the alignment lemma",
+    );
 }
 
 #[rstest]

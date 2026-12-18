@@ -19,9 +19,12 @@ Verify is currently a CLI-only command for cassette and configuration checks.
 > catalogue for the requested locale; a related regional catalogue is used
 > when one exists, and a locale with no matching catalogue uses `en-US`. A
 > fallback locale with no matching catalogue now loads `en-US` instead of
-> failing startup. See the
+> failing startup. Replay also gains a `stream_mode` setting, which defaults to
+> the existing behaviour. See the
 > [v0.2.0 migration guide](v0-2-0-migration-guide.md#3-localization-behaviour)
-> before upgrading.
+> before upgrading, and its
+> [replay stream mode](v0-2-0-migration-guide.md#4-replay-stream-mode)
+> section for the new setting.
 
 ## Library API
 
@@ -303,7 +306,7 @@ recognized as complete by a streaming parser until the next byte arrives, and
 at end of stream some parsers drop it; `eventsource-stream` 0.2.3 does. A
 transcript whose final event is incomplete is still replayed in full, so the
 last chunk simply ends at the end of the bytes. Prefer `parsed_events` unless
-you specifically need the exact wire bytes.
+exact wire bytes are required.
 
 In raw mode, `raw_transcript` is authoritative: editing `events` has no effect
 on what is replayed. The harness parses each stream interaction's transcript
@@ -311,7 +314,7 @@ once at start-up and logs a warning for any whose recorded events no longer
 match the bytes, naming the interaction index and one of `empty_transcript`,
 `invalid_utf8`, `incomplete_transcript`, or `events_differ`. At most ten
 warnings are emitted, followed by one summary. Start-up never fails because of
-one. If you redact or scrub a cassette, update `raw_transcript` as well as
+one. When redacting or scrubbing a cassette, update `raw_transcript` as well as
 `events`, or replay it in `parsed_events` mode.
 
 Raw-mode responses always use chunked transfer encoding; they never carry
@@ -321,6 +324,12 @@ HTTP `501 Not Implemented` with error kind `unsupported_stream` and leaves the
 interaction unconsumed, so an identical second request receives the same
 answer. Re-record the interaction, or replay it with
 `stream_mode = parsed_events`.
+
+`raw_transcript` is stored as a JSON integer array, so it dominates cassette
+size: roughly twenty bytes of cassette per transcript byte. Replay start-up
+parses the cassette unbuffered and twice, so a large recording is measurably
+slow to start. A `format_version` 2 encoding that stores the bytes more
+compactly is planned; ADR 0004 records the measurement and its trigger.
 
 ### Replay matching modes
 

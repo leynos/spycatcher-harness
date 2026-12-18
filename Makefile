@@ -2,6 +2,10 @@
 	typecheck spelling test-workflow-contracts test-make-all verus-install verus verus-selftest \
 	verus-mutation test-sse-clients
 
+# The proof targets below are placed first so their install instructions sit
+# beside the pins they describe. Without this, a bare `make` would install the
+# verifier; the goal it ran before they existed is kept explicitly.
+.DEFAULT_GOAL := test-workflow-contracts
 
 TARGET ?= spycatcher-harness
 

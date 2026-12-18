@@ -67,8 +67,9 @@ harness emits ends where the client dispatches an event.
   events. Never reject the cassette; a suite that never reaches the interaction
   must still start.
 - Test the kernel with exhaustive small-scope enumeration over two independent
-  oracles, property tests, and permanent negative controls, and prove its
-  postconditions for all lengths in Verus (see ADR 0005).
+  oracles, property tests, and permanent negative controls. A Verus proof of
+  its postconditions for all lengths is a deferred milestone, not a merge gate
+  (see ADR 0005).
 - Validate representative clients: `eventsource-stream` 0.2.3 (the decoder
   behind `async-openai` and `reqwest-eventsource`) in `make test`, and the
   official OpenAI Python SDK through a record-then-replay round trip run by
@@ -107,10 +108,11 @@ harness emits ends where the client dispatches an event.
   states it. Redacting `raw_transcript` itself is required by roadmap task
   `2.2.1`, whose success criteria now cover both representations.
 - Cassette size becomes load-bearing for raw-mode users. `raw_transcript` is
-  pretty-printed as a JSON integer array, roughly fourteen bytes on disk per
+  pretty-printed as a JSON integer array, about twenty bytes on disk per
   transcript byte, and replay start-up reads the cassette unbuffered and twice.
-  This already existed, but raw mode makes users depend on the field. A
-  deferred trigger is recorded below.
+  This already existed, but raw mode makes users depend on the field. The
+  measurement below fires the recorded load-time trigger, so the schema change
+  is now owed rather than hypothetical.
 - Raw-mode responses are always chunked. A user who relied on
   `content-length` for a small stream will not find it, and the users' guide
   says so.
@@ -121,6 +123,22 @@ harness emits ends where the client dispatches an event.
   `.sse` file) when either a representative cassette exceeds roughly 50 MiB on
   disk, or `start_harness` takes longer than two seconds to load one. Record
   the measurement that fires the trigger in the design document.
+
+  `EP-M0` question 5 measured one representative cassette: a transcript of
+  1,048,630 bytes (one mebibyte of `data:` frames) serialized to 20,905,733
+  bytes, a ratio of 19.94 bytes on disk per transcript byte. Three replays in
+  raw mode through `start_harness` took 35.1 s, 33.8 s, and 33.7 s in the test
+  profile, and 31.0 s, 30.8 s, and 30.9 s in the release profile, on an
+  otherwise busy six-core host. The near-identical figures show the cost is I/O
+  rather than code generation: start-up reads the cassette through
+  `serde_json::from_reader` over an unbuffered capability file, which reads a
+  byte at a time, and it does so twice. Buffered reading is already a recorded
+  follow-up below. The size is below 50 MiB, but the load time is more than
+  fifteen times the two-second bound, so **the load-time half of this trigger
+  has fired**. The design document records the measurement and the resulting
+  follow-up. The size half has not fired at one mebibyte, and the ratio
+  predicts it at about 2.5 MiB of transcript, so a 50 MiB bound on a
+  multi-mebibyte transcript would fire both.
 - Buffer cassette reads, and read the cassette once rather than twice at
   start-up. Neither is required by this task.
 - Record upstream chunk boundaries, natural to revisit with the schema change
@@ -133,13 +151,16 @@ harness emits ends where the client dispatches an event.
 
 The kernel is a small pure loop over arbitrary bytes whose postconditions must
 hold for transcripts of any length, and a wrong boundary silently changes every
-client's view of a stream. It therefore takes only `&[u8]` and returns
-`Vec<usize>`: no I/O, no allocator policy, no framework types, and nothing the
-Verus subset cannot include. It indexes the slice directly under an item-scoped
-`#[expect(clippy::indexing_slicing, reason = "...")]` whose reason cites the
-proof, because the `get`-and-`match` rewrite Clippy prefers produces control
-flow the verifier handles poorly. The frame ends, not the frames, are returned
-so the specification talks about integer positions and the adapter owns slicing.
+client's view of a stream. A Verus proof of those postconditions is planned but
+not yet discharged; the executable tests carry the kernel meanwhile. The API is
+shaped for that plan regardless: it takes only `&[u8]` and returns
+`Vec<usize>`, with no I/O, no allocator policy, no framework types, and nothing
+the Verus subset cannot include. It indexes the slice directly under an
+item-scoped `#[expect(clippy::indexing_slicing, reason = "...")]` whose reason
+names the intended proof, because the `get`-and-`match` rewrite Clippy prefers
+produces control flow the verifier handles poorly. The frame ends, not the
+frames, are returned so the specification talks about integer positions and the
+adapter owns slicing.
 
 ## References
 

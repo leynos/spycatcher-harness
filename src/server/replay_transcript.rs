@@ -77,17 +77,37 @@ fn streamed_body(transcript: &Bytes, ends: &[usize]) -> Body {
 
 /// Reports whether the transcript's final frame ends on a dispatch boundary.
 ///
-/// A dispatch boundary is the end of an empty line, so it follows a line feed,
-/// or a carriage return that is not the first half of a CRLF. A transcript
-/// whose last event is incomplete ends at the end of input instead. Recording
-/// this in the span lets an operator recognise a faithfully replayed truncated
-/// recording without logging any transcript content.
+/// A dispatch boundary is the end of an *empty* line, not merely the end of a
+/// line: `data: a\n` terminates its only line but never completes the blank
+/// line that would dispatch it, so a client discards it. The transcript ends
+/// on a dispatch boundary only when the final terminator itself terminates a
+/// blank line. Recording this in the span lets an operator recognize a
+/// faithfully replayed truncated recording without logging any transcript
+/// content.
+///
+/// # Examples
+///
+/// ```text
+/// is_final_frame_a_dispatch(b"data: a\n\n")   == true
+/// is_final_frame_a_dispatch(b"data: a\r\n")   == false
+/// is_final_frame_a_dispatch(b"data: a\r\n\r") == true
+/// is_final_frame_a_dispatch(b"")              == false
+/// ```
 const fn is_final_frame_a_dispatch(transcript: &[u8]) -> bool {
-    // A line feed always ends a line, and a carriage return ends one unless it
-    // is the first half of a CRLF; the transcript cannot end mid-CRLF, since a
-    // CRLF's own LF would then be the last byte.
-    matches!(transcript.last(), Some(&b'\n' | &b'\r'))
+    // Strip the final terminator, taking a CRLF as one terminator exactly as
+    // the frame kernel does, then ask whether the line it terminated was the
+    // empty second line of a dispatch pair.
+    match transcript {
+        [before @ .., b'\r', b'\n'] | [before @ .., b'\r' | b'\n'] => ends_a_blank_line(before),
+        _ => false,
+    }
 }
+
+/// Reports whether the terminator that followed `before` closed a blank line.
+///
+/// A blank line is either the very first line of the transcript, leaving
+/// nothing before the terminator, or a line that itself followed a terminator.
+const fn ends_a_blank_line(before: &[u8]) -> bool { matches!(before, [] | [.., b'\r' | b'\n']) }
 
 /// Slices `bytes` into the frames described by `ends`.
 ///
