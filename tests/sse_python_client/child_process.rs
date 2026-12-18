@@ -183,17 +183,12 @@ fn a_wedged_child_is_killed_at_the_deadline() {
 fn a_deadline_kills_a_live_descendant() {
     let directory = tempfile::tempdir().expect("creating a temporary directory should succeed");
     let pid_path = directory.path().join("descendant.pid");
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg("sleep 60 & echo $! > \"$1\"; wait")
-        .arg("sh")
-        .arg(&pid_path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
     let started = Instant::now();
-    let outcome = run_child_with_deadline(command, Duration::from_secs(2));
+
+    let outcome = run_child_with_deadline(
+        spawning_descendant(&pid_path, "; wait"),
+        Duration::from_secs(2),
+    );
 
     assert!(
         outcome.is_err(),
@@ -203,11 +198,7 @@ fn a_deadline_kills_a_live_descendant() {
         started.elapsed() < Duration::from_secs(10),
         "the deadline must bound the wait",
     );
-    let pid = read_pid(&pid_path).expect("the shell should have written its descendant's pid");
-    assert!(
-        wait_until_gone(pid, Duration::from_secs(5)),
-        "descendant {pid:?} must be killed with its parent's process group",
-    );
+    assert_descendant_gone(&pid_path);
 }
 
 /// A descendant that keeps the pipes open after its parent exits is killed, so
@@ -217,18 +208,11 @@ fn a_deadline_kills_a_live_descendant() {
 fn a_lingering_descendant_does_not_block_reader_cleanup() {
     let directory = tempfile::tempdir().expect("creating a temporary directory should succeed");
     let pid_path = directory.path().join("descendant.pid");
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg("sleep 30 & echo $! > \"$1\"")
-        .arg("sh")
-        .arg(&pid_path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
     let started = Instant::now();
 
-    let output = run_child_with_deadline(command, Duration::from_secs(10))
-        .expect("the parent exits before the deadline");
+    let output =
+        run_child_with_deadline(spawning_descendant(&pid_path, ""), Duration::from_secs(10))
+            .expect("the parent exits before the deadline");
     let elapsed = started.elapsed();
 
     assert!(
@@ -240,11 +224,7 @@ fn a_lingering_descendant_does_not_block_reader_cleanup() {
         elapsed < Duration::from_secs(5),
         "a descendant holding the pipes must not stall cleanup, took {elapsed:?}",
     );
-    let pid = read_pid(&pid_path).expect("the shell should have written its descendant's pid");
-    assert!(
-        wait_until_gone(pid, Duration::from_secs(5)),
-        "descendant {pid:?} must be killed with its parent's process group",
-    );
+    assert_descendant_gone(&pid_path);
 }
 
 /// A pipe reader with an open writer end must not block the join past the
@@ -268,6 +248,33 @@ fn reader_join_is_bounded_by_the_deadline() {
     );
     // Closing the write end releases the detached reader thread.
     drop(writer);
+}
+
+/// Builds a shell command that spawns a background `sleep` and records its pid.
+///
+/// `suffix` is appended after the pid write; pass `"; wait"` to keep the parent
+/// alive until the deadline, or an empty string to let it exit at once.
+#[cfg(unix)]
+fn spawning_descendant(pid_path: &std::path::Path, suffix: &str) -> Command {
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(format!("sleep 30 & echo $! > \"$1\"{suffix}"))
+        .arg("sh")
+        .arg(pid_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// Asserts the descendant whose pid the shell wrote to `pid_path` is gone.
+#[cfg(unix)]
+fn assert_descendant_gone(pid_path: &std::path::Path) {
+    let pid = read_pid(pid_path).expect("the shell should have written its descendant's pid");
+    assert!(
+        wait_until_gone(pid, Duration::from_secs(5)),
+        "descendant {pid:?} must be killed with its parent's process group",
+    );
 }
 
 /// Reads the descendant `pid` the shell script wrote to `path`.
