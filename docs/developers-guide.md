@@ -732,7 +732,14 @@ run, network access; run it with `make test-sse-clients`, which CI invokes
 separately. Its expectations are recorded from the pinned SDK's own output, one
 row per fixture in `sdk_content_problem`, and it additionally requires the
 parsed-mode view to equal the raw-mode view: canonical re-serialization changes
-line endings, spacing, and dropped fields, none of which the SDK observes.
+line endings, spacing, and dropped fields, none of which the SDK observes. The
+one exception is `sticky_id`, the SDK's client-visible mode contrast: raw mode
+keeps the `id:` line, so the SDK turns the blank line after the comment into an
+empty-data event that fails JSON decoding, while parsed mode drops `id:` and
+completes with its content and sentinel. The child process runs through
+`tests/sse_python_client/child_process.rs`, which starts it in its own process
+group, kills the group at the deadline, and bounds the pipe-reader joins so
+descendants that inherit the pipes cannot outlive or stall the run.
 
 #### Request timeout
 

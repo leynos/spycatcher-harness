@@ -29,9 +29,11 @@ use crate::{
 
 /// Transcript bytes handed to the parser at once.
 ///
-/// This bounds the parser's per-line buffer compaction, keeping the start-up
-/// check linear in the transcript length. It is smaller than a network read so
-/// a long transcript never sits in the parser buffer whole.
+/// Feeding in bounded fragments keeps the parser's buffer small while its line
+/// scan resumes from the previous offset, and compaction happens once per
+/// line, so the start-up check stays linear in the transcript length. It is
+/// smaller than a network read so a long transcript never sits in the parser
+/// buffer whole.
 const TRANSCRIPT_FEED_BYTES: usize = 8 * 1024;
 
 /// Why a recorded transcript disagrees with its recorded events.

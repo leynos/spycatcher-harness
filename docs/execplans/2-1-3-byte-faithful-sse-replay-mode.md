@@ -446,6 +446,27 @@ file-level plan in `Plan of work`.
   `src/sse_frames_transcript.rs`, so the property module stays under the
   400-line limit and `cs review` reports 10.00 for every changed Rust and
   Python file.
+- [x] (2026-12-18) Fourth repair round. The hosted `build-test` run on
+  `a92a898` exposed a wrong `sticky_id` expectation in the Python SDK oracle:
+  the sticky `id:` makes the comment's blank line dispatch an empty event,
+  which the SDK rejects as `JSONDecodeError` after its first chunk, and the
+  script records chunks only when iteration completes. The row now expects the
+  recorded outcome. Two CodeRabbit follow-ups on the unresolved threads were
+  also real. `SseParser` keeps a `scanned` offset across feeds and resumes
+  `line_bounds` there, so a single long line split across chunks is scanned
+  once rather than once per chunk; the parser tests moved to `src/sse_tests.rs`
+  with a resume-offset regression and a 64 KiB long-line test. The SDK child
+  now runs in its own process group, the deadline kills the group, and the
+  pipe-reader joins are bounded; tests cover a live descendant, a descendant
+  holding the pipes after its parent exits, and a pipe whose writer stays open.
+  `rustix` with the `process` feature is a dev-dependency for the safe group
+  signal. Running the suite also showed that the parsed-mode comparison added
+  in the previous round was too strong for `sticky_id`: parsed mode drops
+  `id:`, so the SDK completes with content and the sentinel instead of raising,
+  and that difference is the Python client's client-visible mode contrast. The
+  oracle now pins the parsed view per fixture: identical to raw everywhere
+  except `sticky_id`, where it must differ and match the recorded parsed-mode
+  outcome.
 
 ## Surprises & discoveries
 

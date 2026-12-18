@@ -28,6 +28,11 @@ the Spycatcher harness.
 - `eventsource-stream` 0.2.3 is the SSE decoder behind `async-openai` and
   `reqwest-eventsource`, so it stands in for the Rust client stack in the
   representative-client compatibility suite. It is a dev-dependency only.
+- `rustix` (with the `process` feature) puts the OpenAI Python SDK child in
+  its own process group and signals that group at the deadline in
+  `tests/sse_python_client/child_process.rs`. `unsafe` is forbidden, so the
+  safe wrapper is used rather than `libc`; the crate is already in the lockfile
+  through `cap-std`. It is a dev-dependency only.
 
 Do not replace temporary cassette fixtures with fixed paths. A future in-memory
 cassette store can remove the temporary filesystem dependency once
