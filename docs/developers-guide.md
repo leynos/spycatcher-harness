@@ -738,8 +738,11 @@ keeps the `id:` line, so the SDK turns the blank line after the comment into an
 empty-data event that fails JSON decoding, while parsed mode drops `id:` and
 completes with its content and sentinel. The child process runs through
 `tests/sse_python_client/child_process.rs`, which starts it in its own process
-group, kills the group at the deadline, and bounds the pipe-reader joins so
-descendants that inherit the pipes cannot outlive or stall the run.
+group, kills the group at the deadline, reaps the direct child under a bounded
+grace period, reports unexpected termination or reap failures alongside the
+deadline, and bounds the pipe-reader joins so descendants that inherit the
+pipes cannot outlive or stall the run. Its tests live in the sibling
+`child_process_tests.rs` module.
 
 #### Request timeout
 

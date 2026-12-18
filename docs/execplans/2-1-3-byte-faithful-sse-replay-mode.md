@@ -467,6 +467,17 @@ file-level plan in `Plan of work`.
   oracle now pins the parsed view per fixture: identical to raw everywhere
   except `sticky_id`, where it must differ and match the recorded parsed-mode
   outcome.
+- [x] (2026-12-18) Fifth repair round, from CodeRabbit's follow-up on the
+  subprocess thread. The deadline path called blocking `child.wait()` after
+  signalling the group, so a failed or delayed termination could outlive the
+  deadline, and termination errors were discarded with `.ok()`. The child
+  policy now reaps with a bounded `reap_within` grace period, returns the group
+  signal's error unless `ESRCH` shows the group is already gone, propagates
+  unexpected termination errors on the normal-exit path, and appends any
+  termination or reap failure to the deadline error instead of dropping it. The
+  child-process tests moved to `tests/sse_python_client/child_process_tests.rs`
+  to keep the module under 400 lines; new regressions cover a bounded reap
+  deadline and deadline errors that retain termination and reap failures.
 
 ## Surprises & discoveries
 
