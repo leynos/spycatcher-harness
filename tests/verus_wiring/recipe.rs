@@ -50,14 +50,16 @@ pub fn invokes_prover_tools(command: &str) -> bool {
 
 /// Returns whether a recipe line runs the prover rather than printing it.
 ///
-/// Only the prover CLI can run the verifier, so the first word must be exactly
-/// `$(PROVER_TOOLS)`, `${PROVER_TOOLS}` or `prover-tools`, and `verus run` must
-/// be the two words immediately after it. A recipe that merely contains those
-/// two adjacent words — `@printf verus run`, `@true verus run`, or a CLI call
-/// that asks for `--help` first — prints or does nothing instead, so it is not
-/// evidence. Make's `-` prefix ignores the recipe's exit status, which masks a
-/// failed proof, and a shell separator makes the call one command among
-/// several, so both are rejected too.
+/// Only the configured prover CLI can run the verifier, so the first word must
+/// be exactly `$(PROVER_TOOLS)` or `${PROVER_TOOLS}`, and `verus run` must be
+/// the two words immediately after it. A literal `prover-tools` can resolve a
+/// different executable from `PATH`, so it is not evidence that the pinned
+/// command runs. A recipe that merely contains those two adjacent words —
+/// `@printf verus run`, `@true verus run`, or a CLI call that asks for
+/// `--help` first — prints or does nothing instead, so it is not evidence.
+/// Make's `-` prefix ignores the recipe's exit status, which masks a failed
+/// proof, and a shell separator makes the call one command among several, so
+/// both are rejected too.
 pub fn runs_prover(line: &str) -> bool {
     let command = line.trim_start_matches('@').trim_start();
     // `-` tells Make to ignore this recipe's failure; `@` only silences it.
@@ -250,10 +252,12 @@ impl Word<'_> {
         self.0.trim_matches(['"', '\'']) == "$(PROVER_TOOLS_SOURCE)"
     }
 
-    /// Returns whether the word names the prover CLI or its Make variable.
-    fn is_prover_cli(self) -> bool {
-        ["prover-tools", "$(PROVER_TOOLS)", "${PROVER_TOOLS}"].contains(&self.0)
-    }
+    /// Returns whether the word invokes the configured prover CLI.
+    ///
+    /// The command must come through `PROVER_TOOLS`, whose pinned source is
+    /// checked separately; a literal `prover-tools` could run a different
+    /// executable from `PATH`.
+    fn is_prover_cli(self) -> bool { matches!(self.0, "$(PROVER_TOOLS)" | "${PROVER_TOOLS}") }
 
     /// Returns whether the word carries a shell control operator.
     fn has_separator(self) -> bool {

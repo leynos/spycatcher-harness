@@ -172,16 +172,10 @@ fn the_validator_accepts_still_valid_wiring(#[case] workflow: String) {
 ///
 /// A prerequisite-only repeat of a target keeps its recipe, a later
 /// overriding assignment replaces an earlier conditional one, and the CLI may
-/// be spelled directly or with brace-variable syntax.
+/// be spelled with parenthesised or brace-variable syntax.
 #[rstest]
 #[case::prerequisite_only_redefinition(
     format!("{GOOD_MAKEFILE}\nverus: install-verus\n")
-)]
-#[case::direct_cli_recipe(
-    GOOD_MAKEFILE.replace(
-        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
-        "\t@prover-tools verus run $(VERUS_FLAGS)\n"
-    )
 )]
 #[case::brace_variable_recipe(
     GOOD_MAKEFILE.replace(

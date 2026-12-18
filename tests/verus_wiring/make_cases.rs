@@ -139,6 +139,16 @@ use super::{
     GOOD_WORKFLOW.to_owned(),
     "does not run `verus run`"
 )]
+#[case::proof_recipe_literal_cli(
+    // A bare `prover-tools` can resolve a different executable from `PATH`
+    // rather than the pinned `$(PROVER_TOOLS)` command.
+    GOOD_MAKEFILE.replace(
+        "\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n",
+        "\t@prover-tools verus run $(VERUS_FLAGS)\n"
+    ),
+    GOOD_WORKFLOW.to_owned(),
+    "does not run `verus run`"
+)]
 #[case::shortened_source_pin(
     GOOD_MAKEFILE.replace(
         "592558f7183b554fc749696246984c5d7300d029",
