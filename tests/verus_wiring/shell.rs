@@ -115,6 +115,21 @@ impl<'a> Command<'a> {
     /// Wraps a command line.
     pub fn new(text: &'a str) -> Self { Self(text) }
 
+    /// Returns whether the line uses shell syntax this reader does not model.
+    ///
+    /// Quotes, escapes, substitutions, pathname or brace expansion, and
+    /// embedded newlines can change how a shell splits or expands words, so a
+    /// line containing them fails closed instead of being read with those
+    /// characters kept literally.
+    fn has_unmodelled_shell_syntax(self) -> bool {
+        self.0.chars().any(|ch| {
+            matches!(
+                ch,
+                '\'' | '"' | '\\' | '$' | '`' | '\n' | '{' | '}' | '*' | '?' | '[' | ']'
+            )
+        })
+    }
+
     /// Returns the words, without Make's silent `@`.
     fn words(self) -> Vec<Word<'a>> {
         self.0
@@ -131,7 +146,12 @@ impl<'a> Command<'a> {
     /// command among several, where `make verus || true` masks a failed proof,
     /// so a line carrying one is not evidence either. `-n`, `--dry-run` and
     /// their short-option clusters only print the recipe, so they do not count.
+    /// Quoted or escaped text is rejected because a quoted `"--dry-run"` would
+    /// otherwise be read as a word that does not look like an option.
     pub fn invokes_make(self, target: &str) -> bool {
+        if self.has_unmodelled_shell_syntax() {
+            return false;
+        }
         let words = self.words();
         if words.iter().any(|word| word.is_separator()) {
             return false;

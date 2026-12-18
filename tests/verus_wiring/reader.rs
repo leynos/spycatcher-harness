@@ -7,17 +7,41 @@
 //! naming it in any recipe. Each reader works from parsed structure and fails
 //! closed, recognising only forms this repository writes.
 
+use expander::{Expander, pinned_revision};
+
 use crate::{
     makefile_text::{Assignment, Line, Operator, Text, logical_lines},
     recipe::{invokes_prover_tools, proof_file_argument},
 };
 
+#[path = "expander.rs"]
+mod expander;
+
 /// A Makefile, read the way Make reads it.
 pub struct Makefile {
     /// The rules, in file order.
     rules: Vec<Rule>,
-    /// The top-level variable assignments, in file order.
-    assignments: Vec<Assignment>,
+    /// The final variable bindings, in first-definition order.
+    variables: Vec<Binding>,
+}
+
+/// How GNU Make stores a variable's value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flavour {
+    /// `=` or `?=`, expanded each time the variable is used.
+    Recursive,
+    /// `:=`, `::=` or `!=`, expanded when the assignment is read.
+    Simple,
+}
+
+/// One variable's current value while reading the Makefile.
+struct Binding {
+    /// The variable name.
+    name: String,
+    /// Whether `value` is raw or already expanded.
+    flavour: Flavour,
+    /// Raw text for a recursive binding, expanded text for a simple one.
+    value: String,
 }
 
 /// A parsed rule header: its target and prerequisites.
@@ -53,7 +77,7 @@ impl Makefile {
     pub fn new(text: &str) -> Self {
         let mut rules: Vec<Rule> = Vec::new();
         let mut current: Option<usize> = None;
-        let mut assignments = Vec::new();
+        let mut variables = Vec::new();
         for line in logical_lines(text) {
             let in_rule = current.is_some();
             let text_line = Text(&line);
@@ -62,7 +86,7 @@ impl Makefile {
                 continue;
             }
             if let Some(assignment) = text_line.assignment() {
-                assignments.push(assignment);
+                apply_assignment(&mut variables, assignment);
                 current = None;
                 continue;
             }
@@ -81,7 +105,7 @@ impl Makefile {
                 }
             }
         }
-        Self { rules, assignments }
+        Self { rules, variables }
     }
 
     /// Returns the rule for a target, if the file has one.
@@ -103,37 +127,18 @@ impl Makefile {
             .unwrap_or_default()
     }
 
-    /// Returns the expanded value of a variable's assignment, if it has one.
+    /// Returns the expanded value of a variable, if it has one.
     ///
-    /// GNU Make lets a later `=` or `:=` override an earlier assignment, `+=`
-    /// appends to the value so far, and `?=` only assigns when the variable is
-    /// not yet defined. So the last overriding assignment wins, and the first
-    /// `?=` counts only when nothing assigned the variable before it. Make
-    /// variable references in the value are expanded, so `$(NOOP) uv ...` is
-    /// judged by what Make would actually run.
+    /// A recursive binding (`=`, `?=`) is expanded with the final values of
+    /// the variables it references. A simple binding (`:=`, `::=`, `!=`, or a
+    /// `+=` on a simple variable) was expanded as Make read the assignment, so
+    /// its stored value is used directly.
     pub fn variable(&self, name: &str) -> Option<String> {
-        let raw = self.raw_variable(name)?;
-        Some(Expander::new(self).expand(&raw))
-    }
-
-    /// Returns the unexpanded value of a variable's assignment.
-    fn raw_variable(&self, name: &str) -> Option<String> {
-        self.assignments
-            .iter()
-            .filter(|assignment| assignment.name == name)
-            .fold(None, |chosen, assignment| match assignment.operator {
-                Operator::Conditional => chosen.or_else(|| Some(assignment.value.clone())),
-                Operator::Override => Some(assignment.value.clone()),
-                Operator::Append => Some(chosen.map_or_else(
-                    || assignment.value.clone(),
-                    |mut earlier| {
-                        earlier.push(' ');
-                        earlier.push_str(&assignment.value);
-                        earlier
-                    },
-                )),
-                Operator::Shell => Some(String::new()),
-            })
+        let binding = self.variables.iter().find(|binding| binding.name == name)?;
+        match binding.flavour {
+            Flavour::Simple => Some(binding.value.clone()),
+            Flavour::Recursive => Some(Expander::new(&self.variables).expand(&binding.value)),
+        }
     }
 
     /// Returns the pinned `rust-prover-tools` revision, if the source names one.
@@ -143,8 +148,7 @@ impl Makefile {
     /// as `None`.
     pub fn pinned_prover_tools_revision(&self) -> Option<String> {
         let source = self.variable("PROVER_TOOLS_SOURCE")?;
-        let revision = source.split_once('@')?.1.trim();
-        is_commit_revision(revision).then(|| revision.to_owned())
+        pinned_revision(&source).map(str::to_owned)
     }
 
     /// Returns the `--proof-file` argument, if the flags supply one.
@@ -166,69 +170,92 @@ impl Makefile {
     }
 }
 
-/// Expands Make variable references against one Makefile's assignments.
+/// Applies one parsed assignment to the bindings in file order.
 ///
-/// A reference to an unknown variable, a reference in a cycle, and
-/// `$(PROVER_TOOLS_SOURCE)` are left as written, so the recipe guard keeps
-/// failing closed on what it cannot resolve and the pin check still sees the
-/// source reference it validates.
-struct Expander<'a> {
-    /// The Makefile whose assignments are expanded.
-    makefile: &'a Makefile,
-    /// Variables currently being expanded, so a cycle terminates.
-    seen: Vec<String>,
+/// GNU Make expands `:=` and `::=` when it reads the line, and expands the
+/// right-hand side of `+=` immediately when the earlier binding has simple
+/// flavour. Keeping that state here models the expansion time that a later
+/// override of a referenced variable cannot change.
+fn apply_assignment(variables: &mut Vec<Binding>, assignment: Assignment) {
+    match assignment.operator {
+        Operator::Conditional => {
+            if !variables
+                .iter()
+                .any(|binding| binding.name == assignment.name)
+            {
+                variables.push(Binding {
+                    name: assignment.name,
+                    flavour: Flavour::Recursive,
+                    value: assignment.value,
+                });
+            }
+        }
+        Operator::Recursive => replace_binding(
+            variables,
+            Binding {
+                name: assignment.name,
+                flavour: Flavour::Recursive,
+                value: assignment.value,
+            },
+        ),
+        Operator::Immediate => {
+            let value = Expander::new(variables).expand(&assignment.value);
+            replace_binding(
+                variables,
+                Binding {
+                    name: assignment.name,
+                    flavour: Flavour::Simple,
+                    value,
+                },
+            );
+        }
+        Operator::Shell => replace_binding(
+            variables,
+            Binding {
+                name: assignment.name,
+                flavour: Flavour::Simple,
+                value: String::new(),
+            },
+        ),
+        Operator::Append => append_binding(variables, assignment),
+    }
 }
 
-impl<'a> Expander<'a> {
-    /// Starts an expansion for a Makefile.
-    fn new(makefile: &'a Makefile) -> Self {
-        Self {
-            makefile,
-            seen: Vec::new(),
-        }
+/// Replaces a variable's binding, or adds it if it is new.
+fn replace_binding(variables: &mut Vec<Binding>, binding: Binding) {
+    if let Some(existing) = variables
+        .iter_mut()
+        .find(|existing| existing.name == binding.name)
+    {
+        *existing = binding;
+    } else {
+        variables.push(binding);
     }
+}
 
-    /// Expands `$(NAME)` and `${NAME}` references using the variable values.
-    fn expand(&mut self, text: &str) -> String {
-        let mut out = String::new();
-        let mut rest = text;
-        while let Some(ch) = rest.chars().next() {
-            if let Some((replacement, consumed)) = self.reference_at(rest) {
-                out.push_str(&replacement);
-                rest = rest.get(consumed..).unwrap_or_default();
-                continue;
-            }
-            out.push(ch);
-            rest = rest.get(ch.len_utf8()..).unwrap_or_default();
-        }
-        out
-    }
-
-    /// Returns the value and byte length of a variable reference at `rest`.
-    ///
-    /// An unresolvable reference is returned unchanged, so the caller keeps
-    /// the exact source text for a later guard to judge.
-    fn reference_at(&mut self, rest: &str) -> Option<(String, usize)> {
-        if !rest.starts_with('$') {
-            return None;
-        }
-        let (name, token_len) = Text(rest).variable_reference()?;
-        let replacement = self
-            .resolve(&name)
-            .or_else(|| rest.get(..token_len).map(str::to_owned))?;
-        Some((replacement, token_len))
-    }
-
-    /// Returns the expanded value of a referenced variable, if resolvable.
-    fn resolve(&mut self, name: &str) -> Option<String> {
-        if name == "PROVER_TOOLS_SOURCE" || self.seen.iter().any(|known| known == name) {
-            return None;
-        }
-        let raw = self.makefile.raw_variable(name)?;
-        self.seen.push(name.to_owned());
-        let expanded = self.expand(&raw);
-        self.seen.pop();
-        Some(expanded)
+/// Appends a `+=` assignment, preserving recursive or simple flavour.
+fn append_binding(variables: &mut Vec<Binding>, assignment: Assignment) {
+    let Some(at) = variables
+        .iter()
+        .position(|binding| binding.name == assignment.name)
+    else {
+        variables.push(Binding {
+            name: assignment.name,
+            flavour: Flavour::Recursive,
+            value: assignment.value,
+        });
+        return;
+    };
+    let Some(flavour) = variables.get(at).map(|binding| binding.flavour) else {
+        return;
+    };
+    let addition = match flavour {
+        Flavour::Recursive => assignment.value,
+        Flavour::Simple => Expander::new(variables).expand(&assignment.value),
+    };
+    if let Some(binding) = variables.get_mut(at) {
+        binding.value.push(' ');
+        binding.value.push_str(&addition);
     }
 }
 

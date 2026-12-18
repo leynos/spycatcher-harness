@@ -8,10 +8,12 @@
 /// How a Make variable assignment behaves when it appears more than once.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Operator {
-    /// `?=`, which assigns only while the variable is still undefined.
+    /// `?=`, which assigns recursively only while the variable is undefined.
     Conditional,
-    /// `:=`, `::=` or `=`, which replaces any earlier value.
-    Override,
+    /// `=`, which replaces an earlier value with a recursive one.
+    Recursive,
+    /// `:=` or `::=`, which expands and replaces the value immediately.
+    Immediate,
     /// `+=`, which appends to the earlier value, or assigns it if undefined.
     Append,
     /// `!=`, whose shell-produced value cannot be read statically.
@@ -122,22 +124,28 @@ impl<'a> Text<'a> {
     /// Returns the line with its Make comment removed.
     ///
     /// An unescaped `#` starts a comment that runs to the end of the logical
-    /// line, so a value such as `# --proof-file ...` is empty to Make; `\#` is
-    /// a literal hash. Comments are removed after continuation lines are
-    /// joined, as Make does.
+    /// line, so a value such as `# --proof-file ...` is empty to Make. A run of
+    /// backslashes before `#` is processed in pairs, as Make does: each pair
+    /// leaves one literal backslash, and an odd trailing backslash escapes the
+    /// hash instead of starting a comment. Comments are removed after
+    /// continuation lines are joined.
     fn without_comment(self) -> String {
         let mut value = String::new();
-        let mut chars = self.0.chars().peekable();
-        while let Some(ch) = chars.next() {
-            match ch {
-                '\\' if chars.peek() == Some(&'#') => {
-                    chars.next();
-                    value.push('#');
-                }
-                '#' => break,
-                _ => value.push(ch),
+        let mut rest = self.0;
+        while let Some(hash) = rest.find('#') {
+            let before = rest.get(..hash).unwrap_or_default();
+            let prefix = before.trim_end_matches('\\');
+            let backslashes = before.len() - prefix.len();
+            let pairs = backslashes >> 1;
+            value.push_str(prefix);
+            value.extend(std::iter::repeat_n('\\', pairs));
+            if backslashes & 1 == 0 {
+                return value.trim().to_owned();
             }
+            value.push('#');
+            rest = rest.get(hash + 1..).unwrap_or_default();
         }
+        value.push_str(rest);
         value.trim().to_owned()
     }
 
@@ -149,11 +157,11 @@ impl<'a> Text<'a> {
         let trimmed = self.without_directives();
         let operators = [
             ("?=", Operator::Conditional),
-            ("::=", Operator::Override),
-            (":=", Operator::Override),
+            ("::=", Operator::Immediate),
+            (":=", Operator::Immediate),
             ("+=", Operator::Append),
             ("!=", Operator::Shell),
-            ("=", Operator::Override),
+            ("=", Operator::Recursive),
         ];
         let (at, operator, length) = operators
             .iter()

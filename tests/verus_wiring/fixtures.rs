@@ -9,6 +9,9 @@ use rstest::rstest;
 use self::good::{GOOD_MAKEFILE, GOOD_WORKFLOW};
 use super::{Makefile, Wiring, gate_problem, wiring_problem};
 
+#[path = "assignment_cases.rs"]
+mod assignment_cases;
+
 #[path = "cases.rs"]
 mod cases;
 
