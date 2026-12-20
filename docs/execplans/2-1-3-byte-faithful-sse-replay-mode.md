@@ -494,6 +494,12 @@ file-level plan in `Plan of work`.
   reaping the child, instead of adding a fresh grace period after the deadline
   expires. The injection-backed delayed-reap regression in its test module
   fails if the reap deadline can extend past the operation budget.
+- [x] (2026-12-20) Pre-merge warning repairs. `tests/sse_frames_macro_ui.rs`
+  adds `trybuild` compile-pass and compile-fail fixtures for
+  `verified_kernel_function!`, loading the macro source by `#[path]` so the
+  crate stays private; `src/server/replay_transcript.rs` now logs a structured
+  warning when `frames_from_ends` skips an offset outside the kernel contract,
+  with a log-capture test in its test module.
 
 ## Surprises & discoveries
 
@@ -513,6 +519,13 @@ file-level plan in `Plan of work`.
   the normal build. Evidence: `9780b97` compiles under both drivers, and
   `make verus` reports `3 verified, 7 errors`, which is proof the ghost
   expansion parsed and type-checked.
+- Update (2026-12-20): the trybuild deferral above is superseded. A fixture
+  can load `src/sse_frames_macros.rs` through `#[path]` without widening the
+  macro's visibility, so `tests/sse_frames_macro_ui.rs` now pins the plain
+  arm's accepted grammar and rejects a mismatched attribute, a missing
+  `#[expect(...)]`, and a loop without `invariant` and `decreases` clauses.
+  Cargo still cannot select the `verus_keep_ghost` arm; the pinned Verus driver
+  remains its only driver.
 
 - Observation (2026-12-17): the measured delta exceeds three plan tolerances.
   Against the live base `d88575d`, `git diff --numstat` reports 88 non-plan

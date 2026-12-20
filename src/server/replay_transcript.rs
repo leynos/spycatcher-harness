@@ -16,7 +16,7 @@
 
 use axum::body::{Body, Bytes};
 use futures_util::stream;
-use tracing::{debug, debug_span};
+use tracing::{debug, debug_span, warn};
 
 use crate::{
     replay::RawTranscriptBody,
@@ -113,18 +113,35 @@ const fn ends_a_blank_line(before: &[u8]) -> bool { matches!(before, [] | [.., b
 ///
 /// `ends` comes from [`event_frame_ends`], whose postconditions guarantee
 /// strictly increasing offsets within `bytes`, so every slice is non-empty.
+/// Offsets outside that contract are skipped rather than panicking so a
+/// corrupted cassette cannot take the server task down; the body still
+/// concatenates the accepted bytes, and the skip is logged so a kernel defect
+/// is diagnosable.
 fn frames_from_ends(bytes: &Bytes, ends: &[usize]) -> Vec<Bytes> {
     let mut frames = Vec::with_capacity(ends.len());
     let mut cursor = 0;
+    let mut skipped = 0usize;
+    let mut first_rejected = 0usize;
     for end in ends {
         if *end <= cursor || *end > bytes.len() {
-            // The kernel's postconditions forbid this. Skipping rather than
-            // panicking keeps a corrupted cassette from taking the server task
-            // down; the body still concatenates to the recorded bytes.
+            if skipped == 0 {
+                first_rejected = *end;
+            }
+            skipped += 1;
             continue;
         }
         frames.push(bytes.slice(cursor..*end));
         cursor = *end;
+    }
+    if skipped > 0 {
+        warn!(
+            target: "spycatcher.harness.replay_stream",
+            byte_len = bytes.len(),
+            frame_count = ends.len(),
+            skipped,
+            first_rejected_offset = first_rejected,
+            "skipped transcript frame offsets outside the kernel contract"
+        );
     }
     frames
 }

@@ -1,0 +1,16 @@
+error: no rules expected `{`
+  --> tests/sse_frames_macro_ui/fail/unsupported_loop_shape.rs:17:34
+   |
+17 |     while (result < bytes.len()) {
+   |                                  ^ no rules expected this token in macro call
+   |
+  ::: tests/sse_frames_macro_ui/fail/../../../src/sse_frames_macros.rs
+   |
+   | macro_rules! verified_kernel_function {
+   | ------------------------------------- when calling this macro
+   |
+note: while trying to match `invariant`
+  --> tests/sse_frames_macro_ui/fail/../../../src/sse_frames_macros.rs
+   |
+   |         while ($condition:expr) invariant($($invariant:tt)*) decreases($($decreases:tt)*) {
+   |                                 ^^^^^^^^^

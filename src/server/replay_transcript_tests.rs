@@ -7,6 +7,7 @@ use super::*;
 use crate::{
     protocol::{CHAT_COMPLETIONS_PATH, CHAT_COMPLETIONS_PROTOCOL_ID},
     server::test_metrics::StreamMetricRecorder,
+    test_tracing::RecordedEvents,
 };
 
 #[rstest]
@@ -188,6 +189,48 @@ fn final_frame_dispatch_detection_reads_the_transcript_boundary(
         expected,
         "a transcript dispatches only when its final line is blank: {:?}",
         String::from_utf8_lossy(transcript),
+    );
+}
+
+/// Offsets outside the kernel's contract are skipped, warned once, and leave
+/// the accepted bytes intact.
+#[rstest]
+fn invalid_frame_offsets_emit_a_warning_without_dropping_bytes() {
+    let transcript = Bytes::from_static(b"data: a\n\n");
+    let recorder = RecordedEvents::default();
+    let offsets = [usize::MAX, 3, 0, 9, 2];
+
+    let frames = recorder.capture(|| frames_from_ends(&transcript, &offsets));
+
+    assert_eq!(
+        frames.len(),
+        2,
+        "only the offsets inside the contract may produce frames",
+    );
+    assert_eq!(
+        concatenated(&frames),
+        transcript.as_ref(),
+        "the accepted slices must still rebuild the recorded bytes",
+    );
+    let lines = recorder.lines();
+    assert_eq!(
+        lines.len(),
+        1,
+        "one warning must summarise every rejected offset, got {lines:?}",
+    );
+    let line = lines.first().map(String::as_str).unwrap_or_default();
+    assert!(
+        line.contains("target=spycatcher.harness.replay_stream")
+            && line.contains("byte_len=9")
+            && line.contains("frame_count=5")
+            && line.contains("skipped=3")
+            && line.contains(&format!("first_rejected_offset={}", usize::MAX))
+            && line.contains("skipped transcript frame offsets"),
+        "the warning must carry the offset diagnostics, got {line}",
+    );
+    assert!(
+        !line.contains("data: a"),
+        "the warning must not log transcript bytes, got {line}",
     );
 }
 

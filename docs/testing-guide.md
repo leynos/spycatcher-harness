@@ -33,6 +33,11 @@ the Spycatcher harness.
   `tests/sse_python_client/child_process.rs`. `unsafe` is forbidden, so the
   safe wrapper is used rather than `libc`; the crate is already in the lockfile
   through `cap-std`. It is a dev-dependency only.
+- `trybuild` pins the compile-time grammar of `verified_kernel_function!`
+  through `tests/sse_frames_macro_ui.rs` and its compile-pass and compile-fail
+  fixtures. The fixtures include the real macro source through `#[path]`, so
+  the crate-private macro is tested without widening the public API; the Verus
+  arm remains covered by the pinned Verus driver. It is a dev-dependency only.
 
 Do not replace temporary cassette fixtures with fixed paths. A future in-memory
 cassette store can remove the temporary filesystem dependency once
@@ -88,6 +93,11 @@ entrypoint, and optional suite-local step, world, fixture, and helper modules.
   refinement property consumes: one terminator style (LF, CRLF, CR, or mixed),
   at least two events, and the rules that keep every generated transcript
   parseable, so a failure names a transcript shape rather than a random blob.
+- `tests/sse_frames_macro_ui.rs` — `trybuild` compile-pass and compile-fail
+  fixtures for `verified_kernel_function!`. They load the macro source by
+  `#[path]` so the plain Cargo arm's accepted grammar and rejected attribute
+  and loop shapes are pinned without exporting the macro. The ghost arm is
+  covered by `make verus`.
 - `verus/lib.rs` — the intended deductive proof for all lengths, plus
   `verus/sse_frames_witnesses.rs`. The scaffold compiles under Verus and
   `make verus` reports `3 verified, 7 errors`; the failures are the witnesses'
