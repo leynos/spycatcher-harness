@@ -103,6 +103,7 @@ pub(super) enum CliFlag {
     CassetteName,
     FallbackLocale,
     Locale,
+    StreamMode,
 }
 
 impl CliFlag {
@@ -111,6 +112,7 @@ impl CliFlag {
             Self::CassetteName => "--cassette-name",
             Self::FallbackLocale => "--fallback-locale",
             Self::Locale => "--locale",
+            Self::StreamMode => "--stream-mode",
         }
     }
 }

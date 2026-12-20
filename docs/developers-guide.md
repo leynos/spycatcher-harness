@@ -298,6 +298,16 @@ arguments to the returned `Command`. Use this fixture instead of mutating the
 test process environment; the child-process boundary is the accepted exemption
 that permits `Command::env_clear`.
 
+Warning-capture tests that drive a production entry point share the
+`RecordedEvents` recorder in `src/test_tracing.rs`. It installs a thread-local
+`tracing` subscriber for the duration of the closure and records warning lines.
+Use it when a test must prove that an entry point emits a warning rather than
+only that a helper computes one.
+
+The `interrogate` Python docstring gate runs over `INTERROGATE_TARGETS`, which
+defaults to `tests scripts`, so Python definitions under `scripts/` are checked
+alongside test modules.
+
 ## Module layout
 
 The library crate (`src/lib.rs`) contains the following top-level public and
@@ -312,9 +322,11 @@ internal modules:
 | `i18n`                 | Internationalization via Fluent                                            |
 | `protocol`             | Protocol identifiers and request-shape helpers                             |
 | `replay`               | Adapter-neutral replay service and replay error types                      |
+| `replay_consistency`   | Start-up transcript/event consistency check for raw replay                 |
 | `replay_observability` | Replay-mode metrics labels and emitters                                    |
 | `server`               | Axum HTTP servers: routing, handlers, state, graceful shutdown             |
 | `sse`                  | Incremental Server-Sent Events parser used by stream recording             |
+| `sse_frames`           | Pure kernel locating SSE dispatch boundaries in recorded transcript bytes  |
 | `upstream`             | Outbound HTTP adapter: URL construction, secret resolution, reqwest client |
 
 _Table 1: Top-level library modules._
@@ -545,10 +557,13 @@ external consumers or HTTP body construction. Use
 `ReplayMatchEngine::with_policy(cassette, mode, policy)` to configure a
 `StreamCanonicalPolicy`, and use `ReplayMatchEngine::stream_policy()` when a
 verification surface needs to read the configured policy. The Axum replay path
-still constructs response bodies from recorded events in
-`src/server/replay_stream.rs`; if a stream-shaped request matches a cassette
-entry that has no recorded stream response, `src/server/replay_handler.rs` maps
-the replay error to HTTP `501` with the `stream_cassette_required` error code.
+constructs parsed-mode response bodies from recorded events in
+`src/server/replay_stream.rs` and raw-mode bodies from recorded bytes in
+`src/server/replay_transcript.rs`. If a stream-shaped request matches a
+cassette entry that has no recorded stream response,
+`src/server/replay_handler.rs` maps the replay error to HTTP `501` with the
+`stream_cassette_required` error code; an empty `raw_transcript` with recorded
+events maps to `501` `unsupported_stream`.
 
 Replay state must not hold `UpstreamConfig`, `ReqwestUpstreamClient`, an
 environment provider, or any outbound transport trait. This is the compile-time
@@ -562,8 +577,39 @@ the bounded metric label type, replay-mode constants, and metric emitters used
 by `ReplayService`, `replay_handler`, and `replay_stream`. It emits through the
 `metrics` facade only; library code must not install recorders or exporters.
 Keep metric labels low-cardinality (`protocol`, `route`, `outcome`, `reason`,
-and stream `delivery`). Cassette names, hashes, interaction identifiers, and
-user input belong in tracing fields or logs, not metric labels.
+and stream `delivery`). The stream `delivery` label has three values: `eager`
+and `streamed` for parsed-mode bodies, and `raw_framed` for raw-transcript
+bodies. Raw mode still records the recorded event count in
+`spycatcher.replay.stream.events`, so that histogram keeps its meaning even
+though the bytes, not the events, determine the body. Cassette names, hashes,
+interaction identifiers, and user input belong in tracing fields or logs, not
+metric labels.
+
+### Stream replay mode selection
+
+`config::StreamReplayMode` selects how replay emits a recorded streamed
+response: `ParsedEvents` (the default) re-serializes the recorded events, and
+`RawTranscript` replays the recorded upstream bytes in dispatch-aligned frames.
+The user-facing spellings are `snake_case` (`parsed_events` and
+`raw_transcript`) in every layer: the `--stream-mode` CLI flag, the
+`SPYCATCHER_HARNESS_CMDS_REPLAY_STREAM_MODE` environment variable, and the
+`cmds.replay.stream_mode` configuration-file key. Precedence is command line
+over environment over file over the `StreamReplayMode` default.
+`cli_args::StreamModeArg` mirrors the enum for the CLI and deliberately carries
+no clap default; a clap default would make the command-line layer always win
+and hide the file and environment settings. `to_replay_config` maps the merged
+argument into `HarnessConfig::replay.stream_mode`.
+
+`ReplayService::with_context_and_mode` carries the selected mode into the
+domain. `src/server/replay.rs` calls it from `ReplayAppState::from_config`,
+which is also the start-up boundary that runs the raw-mode transcript
+consistency check; an inconsistent cassette warns there but never fails
+start-up. `src/replay_response.rs` owns response shaping without matching,
+locking, or logging: `stream_response` chooses `ReplayBody::Events` or
+`ReplayBody::Transcript` from `StreamReplayParts` and reports
+`StreamBodyOutcome::UnsupportedTranscript` when raw mode meets events without a
+transcript, while `non_stream_response` builds `ReplayBody::OneShot` from
+`NonStreamReplayParts`.
 
 ### `Clock` and `SystemClock` (`src/server/record_metadata.rs`)
 
@@ -630,6 +676,75 @@ Future streaming protocol work should keep this split: parser state and
 protocol event classification stay outside HTTP adapters, while Axum response
 body construction and reqwest polling stay in server/upstream adapters.
 
+#### Frame kernel (`src/sse_frames.rs`)
+
+`src/sse_frames.rs` owns one decision: where a recorded transcript may be split
+so that every chunk ends at an SSE dispatch boundary. It takes `&[u8]` and
+returns `Vec<usize>`; it has no I/O, state, `bytes`, `axum`, or `tokio`
+dependency. The module comment states the abstract model and the four
+postconditions (ordered, terminated, sound, gap-free), and `verus/lib.rs` is
+intended to prove them for all input lengths
+([ADR 0005](adrs/adr-0005-adopt-verus-for-the-sse-frame-kernel.md), proposed);
+the proof is incomplete, so the exhaustive and property evidence carries the
+kernel today. The scaffold compiles under Verus and `make verus` reports
+`3 verified, 7 errors`; the failing obligations are the kernel's
+postconditions, loop invariant and arithmetic bounds, plus the witnesses.
+
+Re-use policy: `sse_frames` is the only production code that decides SSE
+dispatch boundaries over raw bytes. Replay adapters call it today, and the
+timing work in roadmap task `3.1.1` will call it to place delays between
+frames. No other production module may scan a transcript for blank lines; test
+oracles in `src/sse_frames_oracles.rs` are the deliberate exception. Keep the
+module free of types Verus cannot include, and keep the kernel's body inside
+`verified_kernel_function!` so Cargo and Verus compile the same code. If a
+change requires new ghost annotations, extend `src/sse_frames_macros.rs` rather
+than introducing a second expansion shape. That file is a `#[macro_use]` child
+module of `src/sse_frames.rs`, and its Verus arm is selected by the
+`verus_keep_ghost` cfg declared in `Cargo.toml`; ordinary Cargo builds compile
+the plain arm. `tests/sse_frames_macro_ui.rs` loads that real macro source
+through `#[path]` and runs `trybuild` fixtures that accept the documented
+kernel shape and reject a mismatched attribute, a missing `#[expect(...)]`, an
+`#[expect(...)]` for a different lint, and a loop without `invariant` and
+`decreases` clauses. The loader keeps the macro crate-private; the ghost arm
+remains covered only by the pinned Verus driver, because Cargo cannot select it.
+
+The proof tooling is pinned in `tools/verus/VERSION`, `tools/verus/SHA256SUMS`,
+and `tools/rust-prover-tools/REF`. A developer runs `make verus-install` once
+(it downloads the pinned release through `rust-prover-tools`); afterwards
+`make verus` attempts `verus/lib.rs`, `make verus-selftest` requires the
+deliberately false `verus/smoke.rs` to be rejected, and `make verus-mutation`
+applies the three kernel mutants and requires each to fail with its predicate
+named. The Verus targets need `uv`: `make verus-install`, `make verus`,
+`make verus-selftest`, and `make verus-mutation` resolve `rust-prover-tools`,
+which declares Python 3.14 or newer, so `PROVER_TOOLS` selects Python 3.14. The
+mutation gate's Python script and its `scripts/tests` suite run under Python
+3.13 with `cyclopts` and `plumbum` through
+`python -m unittest discover -s scripts/tests`. `make verus` currently reports
+`3 verified, 7 errors`, so `make verus-mutation` refuses to run its mutants and
+instead reports the failing baseline as `EP-M4` work. `make verus-selftest`
+passes already, because the scaffold compiles even where the proof does not
+discharge. None of these targets runs in `make all`, and no CI workflow runs
+them while ADR 0005 is Proposed.
+
+`src/server/replay_transcript.rs` is the Axum adapter. It converts the recorded
+bytes to `Bytes` once, calls the kernel, and yields `bytes.slice(start..end)`
+per frame, so slicing copies nothing. Frame ends are computed after the replay
+engine's mutex is released; do not move that call under the lock. An offset
+outside the kernel's strictly increasing contract is skipped so a corrupted
+cassette cannot take the server task down, and one warning on target
+`spycatcher.harness.replay_stream` reports `byte_len`, `frame_count`, `skipped`,
+`first_rejected_offset`, and `uncovered_bytes` without transcript bytes. The
+uncovered-byte count also covers an accepted prefix that stops before the
+transcript end, so a kernel defect stays diagnosable while the proof is
+deferred.
+
+`src/replay_consistency.rs` is the only place replay compares transcripts with
+recorded events. Its `check_raw_transcripts` is pure; the bounded warning
+emission lives in `src/replay_consistency_log.rs`, because how many lines to
+log is an operational decision rather than a cassette question. The `verify`
+task (`2.2.1`) may reuse the check when it enforces redaction of both
+representations.
+
 `src/cassette/stream_canonical.rs` provides
 `canonicalize_events(events, policy)` for stream-event comparison policies. The
 current policy can drop `StreamEvent::Comment` values before comparison, so
@@ -637,6 +752,56 @@ verification-style tooling can ignore OpenRouter keep-alive comment drift
 without changing recorded data events. Replay request matching remains based on
 canonical request hashes; stream-event canonicalization is a helper for
 consumers that explicitly compare stream transcripts.
+
+#### Representative streaming clients
+
+`tests/fixtures/sse_transcripts/*.sse` are byte-exact recorded bodies, ten
+fixtures plus a generated large one. `tests/fixtures/sse_transcripts/README.md`
+is the table that says what each pins; treat it as the index when adding a
+fixture. `.gitattributes` marks the directory `-text`, so Git never normalizes
+a carriage return in a fixture.
+
+`tests/sse_client_compat.rs` is the Rust client oracle. `eventsource-stream`
+0.2.3 stands in for the `async-openai` and `reqwest-eventsource` stack.
+`tests/sse_client_compat/support.rs` owns the record-then-replay plumbing
+(`Fixture`, `new_recorded_cassette`, `start_stub_upstream`,
+`start_record_harness`, `start_replay_harness`) and is shared with the other
+two suites by a `#[path]` include. Each fixture is checked for transparency,
+content, and mode contrast; `crlf_event_field` carries the contrast assertion
+because parsed mode loses its `event:` field. Before a fixture is used as an
+oracle,
+`eventsource_stream_reads_the_same_events_from_one_chunk_and_single_bytes`
+proves its view does not depend on chunking.
+
+`tests/raw_transcript_wire_framing.rs` is the only place HTTP chunk framing is
+asserted. It writes a literal HTTP/1.1 request over a `TcpStream`, decodes the
+chunked body itself, and compares payloads with frames written out by hand, so
+a test cannot agree with a wrong kernel by asking the kernel where the
+boundaries are. It also replays a cassette whose recorded headers carry a
+conflicting `content-length` and `transfer-encoding`, and asserts on the socket
+that only the adapter's chunked framing reaches the client.
+
+`tests/sse_python_client.rs` drives the official SDK through a
+record-then-replay round trip (D13), so each cassette holds exactly the request
+the pinned SDK sends. It is `#[ignore]`d because it needs `uv` and, on first
+run, network access; run it with `make test-sse-clients`, which CI invokes
+separately. Its expectations are recorded from the pinned SDK's own output, one
+row per fixture in `sdk_content_problem`, and it additionally requires the
+parsed-mode view to equal the raw-mode view: canonical re-serialization changes
+line endings, spacing, and dropped fields, none of which the SDK observes. The
+one exception is `sticky_id`, the SDK's client-visible mode contrast: raw mode
+keeps the `id:` line, so the SDK turns the blank line after the comment into an
+empty-data event that fails JSON decoding, while parsed mode drops `id:` and
+completes with its content and sentinel. The child process runs through
+`tests/sse_python_client/child_process.rs`, which starts it in its own process
+group, kills the group at the deadline, reserves part of the operation budget
+so killing the group and reaping the direct child finish within that budget,
+reports unexpected termination or reap failures alongside the deadline, and
+bounds the pipe-reader joins by the same deadline so descendants that inherit
+the pipes cannot outlive or stall the run. Its tests live in the sibling
+`child_process_tests.rs` module, including a delayed-reap regression that
+injects a reaper to prove cleanup uses the operation budget rather than a fresh
+grace period.
 
 #### Request timeout
 

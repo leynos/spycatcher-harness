@@ -1,6 +1,11 @@
 .PHONY: help all clean test build release lint interrogate msrv-check fmt check-fmt markdownlint nixie \
-	typecheck spelling test-workflow-contracts test-make-all
+	typecheck spelling test-workflow-contracts test-make-all verus-install verus verus-selftest \
+	verus-mutation test-sse-clients
 
+# The proof targets below are placed first so their install instructions sit
+# beside the pins they describe. Without this, a bare `make` would install the
+# verifier; the goal it ran before they existed is kept explicitly.
+.DEFAULT_GOAL := test-workflow-contracts
 
 TARGET ?= spycatcher-harness
 
@@ -46,6 +51,12 @@ CARGO_FLAGS ?= --all-targets --all-features
 CLIPPY_FLAGS ?= $(CARGO_FLAGS) -- $(RUST_FLAGS)
 TEST_FLAGS ?= $(CARGO_FLAGS)
 TEST_CMD := $(if $(shell $(CARGO) nextest --version 2>/dev/null),nextest run,test)
+# The ignored SSE client suite runs only through its own target. nextest and
+# `cargo test` place "run ignored tests only" differently: nextest takes the
+# test-binary selector before its own flag, while `cargo test` needs the flag
+# after `--`. Both forms are spelled here rather than assumed; CI has no
+# nextest, so the `cargo test` form is the one it uses.
+HAVE_NEXTEST := $(shell $(CARGO) nextest --version 2>/dev/null)
 MDLINT ?= $(shell command -v markdownlint-cli2 2>/dev/null || printf '%s' "$$HOME/.bun/bin/markdownlint-cli2")
 # `make fmt` and `make check-fmt` call mdtablefix directly. `--git` selects the
 # Markdown files Git tracks and `--include-untracked` adds the untracked files
@@ -60,10 +71,11 @@ WHITAKER ?= $(firstword $(wildcard $(LOCAL_BIN)/whitaker) whitaker)
 UV ?= uv
 UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools
 
-# The repository's only Python is the `make all` contract test under tests/.
-# Interrogate scans each target recursively, subject to its default exclusions.
+# Python lives in the `make all` contract test under tests/ and the Verus
+# tooling under scripts/. Interrogate scans each target recursively, subject to
+# its default exclusions.
 INTERROGATE_VERSION ?= 1.7.0
-INTERROGATE_TARGETS ?= tests
+INTERROGATE_TARGETS ?= tests scripts
 # Level 2 prints a MISSED row per undocumented definition, which the
 # `interrogate` target fails on: the rounded percentage alone can pass a lone gap.
 INTERROGATE_FLAGS ?= -vv --fail-under 100
@@ -81,6 +93,52 @@ TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
+
+# Proof tooling. The Verus release and the `rust-prover-tools` runner are both
+# pinned in `tools/`; CI installs the prover through the shared action, and a
+# developer runs `make verus-install` once. The proof targets install nothing.
+# `rust-prover-tools` at the pin declares Python>=3.14 in its package metadata,
+# so a 3.13 interpreter cannot resolve it.
+PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python 3.14 \
+	--from git+https://github.com/leynos/rust-prover-tools@$(shell cat tools/rust-prover-tools/REF) prover-tools
+# `PROVER_RUN` is the pinned runner without path flags. `verus-mutation` hands
+# it to the gate, which appends `--repo-root` and `--proof-file` itself so the
+# pin resolves under the repository while the compile targets a scratch copy.
+PROVER_RUN ?= env -u RUSTUP_TOOLCHAIN $(PROVER_TOOLS) verus run --no-install-missing
+VERUS_RUN ?= $(PROVER_RUN) --repo-root .
+VERUS_PROOF_FILE ?= verus/lib.rs
+VERUS_SMOKE_FILE ?= verus/smoke.rs
+
+verus-install: ## Install the pinned Verus verifier for local proof runs
+	$(PROVER_TOOLS) verus install --repo-root .
+
+verus: ## Verify the production-used frame kernel
+	$(VERUS_RUN) --proof-file $(VERUS_PROOF_FILE)
+
+verus-selftest: ## Confirm Verus rejects a deliberately false proof
+	@output="$$(mktemp)"; \
+	if $(VERUS_RUN) --proof-file $(VERUS_SMOKE_FILE) >"$$output" 2>&1; then \
+		cat "$$output"; rm -f "$$output"; \
+		echo "Verus smoke proof unexpectedly succeeded" >&2; exit 1; \
+	fi; \
+	if ! grep -Fq "Verus proofs failed" "$$output"; then \
+		cat "$$output"; rm -f "$$output"; \
+		echo "Verus smoke proof did not reach the verifier" >&2; exit 1; \
+	fi; \
+	cat "$$output"; rm -f "$$output"
+
+verus-mutation: ## Confirm each kernel mutant is rejected with its predicate named
+	$(UV_ENV) $(UV) run --python 3.13 --no-project --with 'cyclopts>=2.9' \
+		--with plumbum python -m unittest discover -s scripts/tests
+	PROVER_RUN='$(PROVER_RUN)' $(UV_ENV) $(UV) run --python 3.13 --no-project \
+		scripts/verus_frame_mutation.py .
+
+test-sse-clients: ## Run the OpenAI Python SDK compatibility check
+ifdef HAVE_NEXTEST
+	$(GATE_RUSTFLAGS) $(CARGO) nextest run --run-ignored only --test sse_python_client
+else
+	$(GATE_RUSTFLAGS) $(CARGO) test --test sse_python_client -- --ignored
+endif
 
 test-workflow-contracts: ## Check the CV-005 CodeScene workflow contracts
 	$(CV005_CONTRACTS) check --repository .

@@ -1,0 +1,16 @@
+error: no rules expected keyword `fn`
+ --> tests/sse_frames_macro_ui/fail/missing_expected_attribute.rs:8:5
+  |
+8 |     fn rejected(bytes: &[u8]) -> usize;
+  |     ^^ no rules expected this token in macro call
+  |
+ ::: tests/sse_frames_macro_ui/fail/../../../src/sse_frames_macros.rs
+  |
+  | macro_rules! verified_kernel_function {
+  | ------------------------------------- when calling this macro
+  |
+note: while trying to match `#`
+ --> tests/sse_frames_macro_ui/fail/../../../src/sse_frames_macros.rs
+  |
+  |         #[expect(clippy::indexing_slicing, reason = $reason:expr)]
+  |         ^

@@ -1,0 +1,8 @@
+data: {"id":"chunk-1","choices":[{"delta":{"content":"alpha"}}]}
+: OPENROUTER PROCESSING
+data: {"id":"chunk-2","choices":[{"delta":{"content":"beta"}}]}
+
+data: {"id":"chunk-3","choices":[]}
+
+data: [DONE]
+

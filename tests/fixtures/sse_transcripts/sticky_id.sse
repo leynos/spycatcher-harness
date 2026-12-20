@@ -1,0 +1,9 @@
+id: 1
+data: {"id":"chunk-1","choices":[{"delta":{"content":"A"}}]}
+
+: keepalive
+
+data: {"id":"chunk-2","choices":[]}
+
+data: [DONE]
+

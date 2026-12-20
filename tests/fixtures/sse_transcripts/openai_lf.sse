@@ -1,0 +1,8 @@
+data: {"id":"chunk-1","choices":[{"delta":{"content":"Hello"}}]}
+
+data: {"id":"chunk-2","choices":[{"delta":{"content":" world"}}]}
+
+data: {"id":"chunk-3","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}
+
+data: [DONE]
+

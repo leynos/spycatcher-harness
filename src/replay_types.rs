@@ -52,6 +52,22 @@ pub(crate) enum ReplayBody {
     OneShot(Vec<u8>),
     /// Parsed stream events preserved in observed order.
     Events(Vec<StreamEvent>),
+    /// Recorded upstream stream bytes replayed verbatim.
+    Transcript(RawTranscriptBody),
+}
+
+/// A recorded upstream stream transcript and its recorded event count.
+///
+/// The event count travels with the bytes so the stream delivery histogram can
+/// keep reporting events in raw mode, where the bytes rather than the events
+/// determine the body. The body adapter re-frames the bytes; the domain does
+/// not, so no frame boundary is ever computed while the match engine is locked.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RawTranscriptBody {
+    /// Recorded upstream stream bytes, replayed verbatim.
+    pub(crate) bytes: Vec<u8>,
+    /// Number of recorded parsed events, reported to the delivery histogram.
+    pub(crate) event_count: usize,
 }
 
 /// Request-level replay failures reported to the HTTP adapter.
@@ -59,13 +75,11 @@ pub(crate) enum ReplayBody {
 pub(crate) enum ReplayError {
     /// The observed request does not match the next replayable interaction.
     Mismatch(MismatchDiagnostic),
-    /// Raw-transcript streaming replay is outside this task's scope.
-    // FIXME(task 2.1.3): return this when exact raw-transcript streaming replay
-    // errors are introduced.
-    #[expect(
-        dead_code,
-        reason = "reserved for task 2.1.3 raw-transcript streaming replay errors"
-    )]
+    /// Raw-transcript replay was requested but the recording has no transcript.
+    ///
+    /// Only a hand-authored cassette can reach this: record mode always
+    /// persists the bytes it parsed. Raw mode refuses to guess rather than
+    /// silently falling back to parsed events, which would hide the gap.
     UnsupportedStream,
     /// A streaming request matched a non-stream cassette interaction.
     StreamCassetteRequiredForStreamRequest,

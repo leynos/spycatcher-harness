@@ -51,3 +51,25 @@ Feature: Harness CLI layered configuration
     And environment sets replay locale to not_a_locale
     When the layered command configuration is loaded
     Then command configuration loading fails with error containing not_a_locale
+
+  Scenario: Command-line stream mode overrides the environment
+    Given environment sets replay stream_mode to "raw_transcript"
+    And the command line sets replay stream_mode to "parsed_events"
+    When the layered command configuration is loaded
+    Then replay stream_mode is "parsed_events"
+
+  Scenario: File stream mode is used when no higher layer sets one
+    Given config file sets replay stream_mode to "raw_transcript"
+    When the layered command configuration is loaded
+    Then replay stream_mode is "raw_transcript"
+
+  Scenario: Environment stream mode overrides the configuration file
+    Given config file sets replay stream_mode to "parsed_events"
+    And environment sets replay stream_mode to "raw_transcript"
+    When the layered command configuration is loaded
+    Then replay stream_mode is "raw_transcript"
+
+  Scenario: An invalid stream mode is rejected
+    Given environment sets replay stream_mode to "verbatim"
+    When the layered command configuration is loaded
+    Then command configuration loading fails with error containing stream_mode

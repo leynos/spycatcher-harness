@@ -1,25 +1,14 @@
 //! Unit tests for replay stream serialization.
 
-use std::sync::{Arc, Mutex};
-
 use axum::body::to_bytes;
-use metrics::{
-    Counter,
-    CounterFn,
-    Gauge,
-    Histogram,
-    Key,
-    KeyName,
-    Metadata,
-    Recorder,
-    SharedString,
-    Unit,
-};
 use proptest::prelude::*;
 use rstest::rstest;
 
 use super::*;
-use crate::protocol::{CHAT_COMPLETIONS_PATH, CHAT_COMPLETIONS_PROTOCOL_ID};
+use crate::{
+    protocol::{CHAT_COMPLETIONS_PATH, CHAT_COMPLETIONS_PROTOCOL_ID},
+    server::test_metrics::StreamMetricRecorder,
+};
 
 #[path = "replay_stream_properties.rs"]
 mod properties;
@@ -239,87 +228,6 @@ async fn assert_stream_body_len_for_payload(
 
 fn labels() -> ReplayMetricLabels {
     ReplayMetricLabels::new(CHAT_COMPLETIONS_PROTOCOL_ID, CHAT_COMPLETIONS_PATH)
-}
-
-#[derive(Default)]
-struct StreamMetricRecorder {
-    counters: Arc<Mutex<Vec<(Key, u64)>>>,
-}
-
-impl StreamMetricRecorder {
-    fn has_counter_with_label(
-        &self,
-        metric_name: &str,
-        label_key: &str,
-        label_value: &str,
-    ) -> bool {
-        self.increment_summary(metric_name, &[(label_key, label_value)])
-            .0
-            > 0
-    }
-
-    /// Counts matching increments and sums their values under all requested labels.
-    /// For example, two increments of one return `(2, 2)`; one increment of two
-    /// returns `(1, 2)`, so either accounting error fails an expected `(1, 1)`.
-    fn increment_summary(
-        &self,
-        metric_name: &str,
-        expected_labels: &[(&str, &str)],
-    ) -> (usize, u64) {
-        let counters = match self.counters.lock() {
-            Ok(counters) => counters,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        counters
-            .iter()
-            .filter(|(key, _)| {
-                key.name() == metric_name
-                    && expected_labels.iter().all(|(name, value)| {
-                        key.labels()
-                            .any(|label| label.key() == *name && label.value() == *value)
-                    })
-            })
-            .fold((0, 0), |(count, total), (_, value)| {
-                (count + 1, total + *value)
-            })
-    }
-}
-
-impl Recorder for StreamMetricRecorder {
-    fn describe_counter(&self, _key: KeyName, _unit: Option<Unit>, _description: SharedString) {}
-
-    fn describe_gauge(&self, _key: KeyName, _unit: Option<Unit>, _description: SharedString) {}
-
-    fn describe_histogram(&self, _key: KeyName, _unit: Option<Unit>, _description: SharedString) {}
-
-    fn register_counter(&self, key: &Key, _metadata: &Metadata<'_>) -> Counter {
-        Counter::from_arc(Arc::new(StreamMetricCounter {
-            key: key.clone(),
-            counters: Arc::clone(&self.counters),
-        }))
-    }
-
-    fn register_gauge(&self, _key: &Key, _metadata: &Metadata<'_>) -> Gauge { Gauge::noop() }
-
-    fn register_histogram(&self, _key: &Key, _metadata: &Metadata<'_>) -> Histogram {
-        Histogram::noop()
-    }
-}
-
-struct StreamMetricCounter {
-    key: Key,
-    counters: Arc<Mutex<Vec<(Key, u64)>>>,
-}
-
-impl CounterFn for StreamMetricCounter {
-    fn increment(&self, value: u64) {
-        match self.counters.lock() {
-            Ok(mut counters) => counters.push((self.key.clone(), value)),
-            Err(poisoned) => poisoned.into_inner().push((self.key.clone(), value)),
-        }
-    }
-
-    fn absolute(&self, _value: u64) {}
 }
 
 fn stream_event_with_newlines() -> impl Strategy<Value = StreamEvent> {

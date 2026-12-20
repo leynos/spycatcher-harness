@@ -31,9 +31,11 @@ jobs:
       - name: Setup uv
         uses: astral-sh/setup-uv@b0fdc328c65964c12e997446c1c75b18577b9f1a
         with:
-          # A Rust-only repository has no Python dependency manifest for the
-          # cache key, so caching would only warn about unmatched inputs.
-          enable-cache: false
+          # The SSE client compatibility check is the repository's only uv
+          # consumer with a dependency manifest, so its script headers key the
+          # cache. Other uv usages run `--from` and are cheap to re-resolve.
+          enable-cache: true
+          cache-dependency-glob: 'tests/sse_clients/*.py'
       - name: Install Nixie and Merman
         uses: leynos/shared-actions/.github/actions/install-nixie@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
@@ -68,6 +70,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends mold
+      - name: SSE client compatibility
+        # The OpenAI Python SDK check needs uv downloads on first run and is
+        # deliberately outside `make test`, so a slow or unavailable PyPI
+        # cannot redden the main suite. It runs after `mold` is installed
+        # because `GATE_RUSTFLAGS` links with it.
+        run: make test-sse-clients
+        timeout-minutes: 15
       - name: Install the YAML lint tools
         uses: leynos/shared-actions/.github/actions/install-yaml-lint@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
       - name: Lint

@@ -1,0 +1,1 @@
+data: {"id":"chunk-1","choices":[{"delta":{"content":"A"}}]}data: {"id":"chunk-2","choices":[{"delta":{"content":"B"}}]}data: [DONE]
