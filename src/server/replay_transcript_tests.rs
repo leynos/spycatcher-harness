@@ -225,12 +225,45 @@ fn invalid_frame_offsets_emit_a_warning_without_dropping_bytes() {
             && line.contains("frame_count=5")
             && line.contains("skipped=3")
             && line.contains(&format!("first_rejected_offset={}", usize::MAX))
+            && line.contains("uncovered_bytes=0")
             && line.contains("skipped transcript frame offsets"),
         "the warning must carry the offset diagnostics, got {line}",
     );
     assert!(
         !line.contains("data: a"),
         "the warning must not log transcript bytes, got {line}",
+    );
+}
+
+/// Offsets that stop before the transcript end are warned once, with the
+/// uncovered tail left out of the frames.
+#[rstest]
+fn uncovered_tail_is_reported_without_changing_the_frames() {
+    let transcript = Bytes::from_static(b"data: a\n\n");
+    let recorder = RecordedEvents::default();
+
+    let frames = recorder.capture(|| frames_from_ends(&transcript, &[3]));
+
+    assert_eq!(
+        frames,
+        vec![Bytes::from_static(b"dat")],
+        "the accepted prefix frame must be unchanged",
+    );
+    let lines = recorder.lines();
+    assert_eq!(
+        lines.len(),
+        1,
+        "one warning must report the uncovered tail, got {lines:?}",
+    );
+    let line = lines.first().map(String::as_str).unwrap_or_default();
+    assert!(
+        line.contains("target=spycatcher.harness.replay_stream")
+            && line.contains("byte_len=9")
+            && line.contains("frame_count=1")
+            && line.contains("skipped=0")
+            && line.contains("uncovered_bytes=6")
+            && !line.contains("first_rejected_offset"),
+        "the warning must carry the uncovered tail without a rejected offset, got {line}",
     );
 }
 

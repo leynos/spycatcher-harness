@@ -1,0 +1,16 @@
+error: no rules expected `needless_return`
+ --> tests/sse_frames_macro_ui/fail/rejected_expect_lint.rs:9:17
+  |
+9 |         clippy::needless_return,
+  |                 ^^^^^^^^^^^^^^^ no rules expected this token in macro call
+  |
+ ::: tests/sse_frames_macro_ui/fail/../../../src/sse_frames_macros.rs
+  |
+  | macro_rules! verified_kernel_function {
+  | ------------------------------------- when calling this macro
+  |
+note: while trying to match `indexing_slicing`
+ --> tests/sse_frames_macro_ui/fail/../../../src/sse_frames_macros.rs
+  |
+  |         #[expect(clippy::indexing_slicing, reason = $reason:expr)]
+  |                          ^^^^^^^^^^^^^^^^

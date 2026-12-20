@@ -112,20 +112,21 @@ const fn ends_a_blank_line(before: &[u8]) -> bool { matches!(before, [] | [.., b
 /// Slices `bytes` into the frames described by `ends`.
 ///
 /// `ends` comes from [`event_frame_ends`], whose postconditions guarantee
-/// strictly increasing offsets within `bytes`, so every slice is non-empty.
+/// strictly increasing offsets within `bytes` and a final offset at the
+/// transcript end, so every slice is non-empty and every byte is covered.
 /// Offsets outside that contract are skipped rather than panicking so a
 /// corrupted cassette cannot take the server task down; the body still
-/// concatenates the accepted bytes, and the skip is logged so a kernel defect
-/// is diagnosable.
+/// concatenates the accepted prefix, and both a skipped offset and an
+/// uncovered tail are logged so a kernel defect is diagnosable.
 fn frames_from_ends(bytes: &Bytes, ends: &[usize]) -> Vec<Bytes> {
     let mut frames = Vec::with_capacity(ends.len());
     let mut cursor = 0;
     let mut skipped = 0usize;
-    let mut first_rejected = 0usize;
+    let mut first_rejected = None;
     for end in ends {
         if *end <= cursor || *end > bytes.len() {
             if skipped == 0 {
-                first_rejected = *end;
+                first_rejected = Some(*end);
             }
             skipped += 1;
             continue;
@@ -133,13 +134,15 @@ fn frames_from_ends(bytes: &Bytes, ends: &[usize]) -> Vec<Bytes> {
         frames.push(bytes.slice(cursor..*end));
         cursor = *end;
     }
-    if skipped > 0 {
+    let uncovered = bytes.len().saturating_sub(cursor);
+    if skipped > 0 || uncovered > 0 {
         warn!(
             target: "spycatcher.harness.replay_stream",
             byte_len = bytes.len(),
             frame_count = ends.len(),
             skipped,
             first_rejected_offset = first_rejected,
+            uncovered_bytes = uncovered,
             "skipped transcript frame offsets outside the kernel contract"
         );
     }

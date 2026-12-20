@@ -703,10 +703,10 @@ module of `src/sse_frames.rs`, and its Verus arm is selected by the
 `verus_keep_ghost` cfg declared in `Cargo.toml`; ordinary Cargo builds compile
 the plain arm. `tests/sse_frames_macro_ui.rs` loads that real macro source
 through `#[path]` and runs `trybuild` fixtures that accept the documented
-kernel shape and reject a mismatched attribute, a missing `#[expect(...)]`, and
-a loop without `invariant`/`decreases` clauses. The loader keeps the macro
-crate-private; the ghost arm remains covered only by the pinned Verus driver,
-because Cargo cannot select it.
+kernel shape and reject a mismatched attribute, a missing `#[expect(...)]`, an
+`#[expect(...)]` for a different lint, and a loop without `invariant` and
+`decreases` clauses. The loader keeps the macro crate-private; the ghost arm
+remains covered only by the pinned Verus driver, because Cargo cannot select it.
 
 The proof tooling is pinned in `tools/verus/VERSION`, `tools/verus/SHA256SUMS`,
 and `tools/rust-prover-tools/REF`. A developer runs `make verus-install` once
@@ -731,10 +731,12 @@ bytes to `Bytes` once, calls the kernel, and yields `bytes.slice(start..end)`
 per frame, so slicing copies nothing. Frame ends are computed after the replay
 engine's mutex is released; do not move that call under the lock. An offset
 outside the kernel's strictly increasing contract is skipped so a corrupted
-cassette cannot take the server task down, and the skip emits one warning on
-target `spycatcher.harness.replay_stream` carrying `byte_len`, `frame_count`,
-`skipped`, and `first_rejected_offset` without transcript bytes, so a kernel
-defect stays diagnosable while the proof is deferred.
+cassette cannot take the server task down, and one warning on target
+`spycatcher.harness.replay_stream` reports `byte_len`, `frame_count`, `skipped`,
+`first_rejected_offset`, and `uncovered_bytes` without transcript bytes. The
+uncovered-byte count also covers an accepted prefix that stops before the
+transcript end, so a kernel defect stays diagnosable while the proof is
+deferred.
 
 `src/replay_consistency.rs` is the only place replay compares transcripts with
 recorded events. Its `check_raw_transcripts` is pure; the bounded warning
