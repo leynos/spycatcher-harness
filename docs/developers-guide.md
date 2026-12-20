@@ -782,11 +782,14 @@ keeps the `id:` line, so the SDK turns the blank line after the comment into an
 empty-data event that fails JSON decoding, while parsed mode drops `id:` and
 completes with its content and sentinel. The child process runs through
 `tests/sse_python_client/child_process.rs`, which starts it in its own process
-group, kills the group at the deadline, reaps the direct child under a bounded
-grace period, reports unexpected termination or reap failures alongside the
-deadline, and bounds the pipe-reader joins so descendants that inherit the
-pipes cannot outlive or stall the run. Its tests live in the sibling
-`child_process_tests.rs` module.
+group, kills the group at the deadline, reserves part of the operation budget
+so killing the group and reaping the direct child finish within that budget,
+reports unexpected termination or reap failures alongside the deadline, and
+bounds the pipe-reader joins by the same deadline so descendants that inherit
+the pipes cannot outlive or stall the run. Its tests live in the sibling
+`child_process_tests.rs` module, including a delayed-reap regression that
+injects a reaper to prove cleanup uses the operation budget rather than a fresh
+grace period.
 
 #### Request timeout
 

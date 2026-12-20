@@ -3,10 +3,10 @@
 //! The SDK script runs through `uv`, which may spawn further processes and
 //! leaves descendants behind when it is interrupted. The child therefore gets
 //! its own process group, which the deadline kills as a unit, termination and
-//! reaping are bounded and any failure to do either is reported, and the pipe
-//! readers are joined under a deadline rather than indefinitely. Keeping this
-//! policy in its own module leaves the compatibility oracle focused on the SDK
-//! observations.
+//! reaping stay inside the operation budget and any failure to do either is
+//! reported, and the pipe readers are joined under that budget rather than
+//! indefinitely. Keeping this policy in its own module leaves the compatibility
+//! oracle focused on the SDK observations.
 
 use std::{
     error::Error,
@@ -25,12 +25,13 @@ use rustix::{
 /// How often the parent checks whether the child has exited.
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// How long the deadline path waits for the killed child to be reaped.
+/// The largest part of an operation budget held back for cleanup.
 ///
-/// `SIGKILL` normally ends the child at once. The grace period keeps the
-/// blocking task near the deadline even when the kernel delays that or the
-/// signal was rejected.
-const REAP_GRACE: Duration = Duration::from_secs(2);
+/// `SIGKILL` normally ends the child at once, but if the kernel delays its
+/// exit or the signal was rejected, the reap still has this much of the budget
+/// to run. It is reserved from the run phase instead of added after the
+/// deadline, so cleanup never pushes the operation past its stated budget.
+const CLEANUP_RESERVE: Duration = Duration::from_secs(2);
 
 /// Runs `command` asynchronously, terminating its process group at `deadline`.
 ///
@@ -51,8 +52,32 @@ pub(super) async fn run_with_deadline(
     Ok(output)
 }
 
+/// Returns the part of `deadline` reserved for cleanup after a timeout.
+///
+/// A normal budget reserves the full [`CLEANUP_RESERVE`]; a short one reserves
+/// a quarter so the child itself still gets most of the time.
+fn cleanup_reserve(deadline: Duration) -> Duration { CLEANUP_RESERVE.min(deadline / 4) }
+
 /// Runs `command` on this thread, enforcing `deadline` on its process group.
-fn run_child_with_deadline(mut command: Command, deadline: Duration) -> std::io::Result<Output> {
+fn run_child_with_deadline(command: Command, deadline: Duration) -> std::io::Result<Output> {
+    run_child_with_reaper(command, deadline, reap_within)
+}
+
+/// Runs `command` with `deadline` as the budget for the whole operation.
+///
+/// The run phase ends early enough to leave [`cleanup_reserve`] inside the
+/// budget for killing the process group and reaping the child. `reap` receives
+/// the absolute end of the budget, never a fresh grace period, so a delayed
+/// reap cannot push cleanup past it. Production passes [`reap_within`]; tests
+/// substitute `reap` to simulate a child whose reaping is delayed.
+fn run_child_with_reaper(
+    mut command: Command,
+    deadline: Duration,
+    reap: impl Fn(&mut Child, Instant) -> std::io::Result<bool>,
+) -> std::io::Result<Output> {
+    // The whole operation shares one budget, so the clock starts before the
+    // spawn rather than after the child has already had a head start.
+    let started = Instant::now();
     isolate_process_group(&mut command);
     let mut child = command.spawn()?;
     let stdout = child.stdout.take();
@@ -61,15 +86,15 @@ fn run_child_with_deadline(mut command: Command, deadline: Duration) -> std::io:
     // it on a full pipe before it exits.
     let stdout_reader = spawn_reader(stdout);
     let stderr_reader = spawn_reader(stderr);
-    let started = Instant::now();
-    let join_deadline = started + deadline;
+    let cleanup_deadline = started + deadline;
+    let run_deadline = started + deadline.saturating_sub(cleanup_reserve(deadline));
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if Instant::now() >= join_deadline {
+        if Instant::now() >= run_deadline {
             let termination = terminate_process_group(&mut child);
-            let reaped = reap_within(&mut child, Instant::now() + REAP_GRACE);
+            let reaped = reap(&mut child, cleanup_deadline);
             return Err(deadline_error(deadline, termination, reaped));
         }
         thread::sleep(CHILD_POLL_INTERVAL);
@@ -79,8 +104,8 @@ fn run_child_with_deadline(mut command: Command, deadline: Duration) -> std::io:
     terminate_process_group(&mut child)?;
     Ok(Output {
         status,
-        stdout: join_reader(stdout_reader, join_deadline)?,
-        stderr: join_reader(stderr_reader, join_deadline)?,
+        stdout: join_reader(stdout_reader, cleanup_deadline)?,
+        stderr: join_reader(stderr_reader, cleanup_deadline)?,
     })
 }
 
@@ -154,7 +179,7 @@ fn deadline_error(
     }
     match reaped {
         Ok(true) => {}
-        Ok(false) => failures.push("the child was not reaped within the grace period".to_owned()),
+        Ok(false) => failures.push("the child was not reaped by the deadline".to_owned()),
         Err(error) => failures.push(format!("reaping the child failed: {error}")),
     }
     if failures.is_empty() {

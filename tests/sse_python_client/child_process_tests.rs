@@ -1,8 +1,9 @@
 //! Tests for bounded subprocess execution and process-group cleanup.
 
 use std::{
+    cell::Cell,
     io::Read,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -18,11 +19,14 @@ use rustix::{
 
 use super::{
     CHILD_POLL_INTERVAL,
+    CLEANUP_RESERVE,
+    cleanup_reserve,
     deadline_error,
     isolate_process_group,
     join_reader,
     reap_within,
     run_child_with_deadline,
+    run_child_with_reaper,
     spawn_reader,
     terminate_process_group,
 };
@@ -160,6 +164,77 @@ fn reap_within_returns_false_at_the_deadline() {
     assert!(
         matches!(&cleaned_up, Ok(true)),
         "the killed child must be reaped, got {cleaned_up:?}",
+    );
+}
+
+/// The cleanup reserve grows with the budget but stays inside it.
+#[rstest]
+#[case::sixty_seconds(Duration::from_secs(60), CLEANUP_RESERVE)]
+#[case::eight_seconds(Duration::from_secs(8), CLEANUP_RESERVE)]
+#[case::four_seconds(Duration::from_secs(4), Duration::from_secs(1))]
+#[case::two_hundred_millis(Duration::from_millis(200), Duration::from_millis(50))]
+#[case::ten_millis(Duration::from_millis(10), Duration::from_micros(2_500))]
+fn cleanup_reserve_stays_within_the_budget(#[case] budget: Duration, #[case] expected: Duration) {
+    let reserve = cleanup_reserve(budget);
+
+    assert_eq!(
+        reserve, expected,
+        "a {budget:?} budget must reserve {expected:?} for cleanup, got {reserve:?}",
+    );
+    assert!(
+        reserve < budget,
+        "cleanup must leave some of the {budget:?} budget for the run phase",
+    );
+}
+
+/// Delayed reaping is cut off at the operation budget, not at a fresh grace
+/// period started after it.
+///
+/// The injected reaper simulates a child whose exit cannot be observed
+/// promptly: it waits until the deadline it was handed and reports no reap.
+/// A reap grace added after the run phase would hand it a later deadline and
+/// return after the budget; the recorded deadline must stay within it.
+#[rstest]
+fn delayed_reaping_is_bounded_by_the_operation_budget() {
+    let budget = Duration::from_secs(1);
+    let observed_deadline = Cell::new(None);
+    let reap = |_child: &mut Child, reap_deadline: Instant| {
+        observed_deadline.set(Some(reap_deadline));
+        while Instant::now() < reap_deadline {
+            thread::sleep(CHILD_POLL_INTERVAL);
+        }
+        Ok(false)
+    };
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg("sleep 60")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let started = Instant::now();
+
+    let error = run_child_with_reaper(command, budget, reap)
+        .expect_err("a child that never exits must hit the deadline");
+    let elapsed = started.elapsed();
+
+    let reap_deadline = observed_deadline
+        .get()
+        .expect("the deadline path must invoke the reaper");
+    // The operation clocks itself slightly after the test's `started`, so allow
+    // that scheduling gap. A fresh grace period would overshoot by seconds.
+    let slack = Duration::from_millis(100);
+    assert!(
+        reap_deadline <= started + budget + slack,
+        "the reaper's deadline {reap_deadline:?} must not extend past the budget end {:?}",
+        started + budget,
+    );
+    assert!(
+        error.to_string().contains("exceeded") && error.to_string().contains("not reaped"),
+        "the failure must name the deadline and the missing reap, got {error}",
+    );
+    assert!(
+        elapsed < budget + Duration::from_millis(500),
+        "cleanup must finish within the {budget:?} budget rather than after it, took {elapsed:?}",
     );
 }
 

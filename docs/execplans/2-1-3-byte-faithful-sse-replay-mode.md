@@ -488,6 +488,12 @@ file-level plan in `Plan of work`.
   guides document stream-mode selection, the `verus_keep_ghost` cfg, and the
   `uv`/Python requirements of the Verus targets, and the status line above
   matches the Outcomes section.
+- [x] (2026-12-18) Budgeted subprocess cleanup. `tests/sse_python_client/`
+  `child_process.rs` now reserves up to two seconds, or a quarter of a short
+  budget, inside the operation deadline for killing the process group and
+  reaping the child, instead of adding a fresh grace period after the deadline
+  expires. The injection-backed delayed-reap regression in its test module
+  fails if the reap deadline can extend past the operation budget.
 
 ## Surprises & discoveries
 
