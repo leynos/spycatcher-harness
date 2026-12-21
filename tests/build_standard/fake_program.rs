@@ -24,11 +24,37 @@ impl FakeProgram {
 /// For example, `create_fake_program("failure", "#!/bin/sh\nexit 4\n")`
 /// returns an owned fixture whose executable exits with status 4.
 pub(super) fn create_fake_program(label: &str, script: &str) -> io::Result<FakeProgram> {
+    let program = ProgramSpec {
+        label,
+        name: "make",
+        script,
+    };
+    create_named_fake_program(&program)
+}
+
+/// The label, file name and script for a generated stand-in executable.
+pub(super) struct ProgramSpec<'a> {
+    /// Fixture label used in scratch directory names and error messages.
+    pub(super) label: &'a str,
+    /// Executable file name inside the scratch directory.
+    pub(super) name: &'a str,
+    /// Shell script body.
+    pub(super) script: &'a str,
+}
+
+/// Creates an isolated executable for `program`.
+///
+/// The path may contain whitespace: direct-spawn callers pass it as a
+/// `Command` argument, and the quoted writer keeps it intact. Callers that
+/// expand the path unquoted through a Make recipe enforce that narrower
+/// constraint at their own fixture boundary.
+pub(super) fn create_named_fake_program(program: &ProgramSpec<'_>) -> io::Result<FakeProgram> {
+    let label = program.label;
     let directory = tempfile::Builder::new()
         .prefix(&format!("{label}-"))
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
         .map_err(|error| fixture_error("create the scratch directory", label, &error))?;
-    let path = Utf8PathBuf::from_path_buf(directory.path().join("make")).map_err(|path| {
+    let path = Utf8PathBuf::from_path_buf(directory.path().join(program.name)).map_err(|path| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
@@ -47,7 +73,7 @@ pub(super) fn create_fake_program(label: &str, script: &str) -> io::Result<FakeP
             "fake-program-writer",
         ])
         .arg(path.as_str())
-        .arg(script)
+        .arg(program.script)
         .output()
         .map_err(|error| fixture_error("run the script writer", label, &error))?;
     require_writer_success(&output, label)?;
@@ -75,6 +101,29 @@ fn require_writer_success(output: &Output, label: &str) -> io::Result<()> {
             String::from_utf8_lossy(&output.stderr),
         )))
     }
+}
+
+/// A program name containing whitespace remains usable by direct-spawn callers.
+#[test]
+fn a_program_name_with_whitespace_supports_direct_spawn() {
+    let spec = ProgramSpec {
+        label: "spaced",
+        name: "uv name",
+        script: "#!/bin/sh\nprintf 'spaced-ok\\n'\n",
+    };
+    let program = create_named_fake_program(&spec).expect("create a spaced stand-in");
+    let output = Command::new(program.path())
+        .output()
+        .expect("run the spaced stand-in");
+    assert!(
+        output.status.success(),
+        "the spaced stand-in failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout, b"spaced-ok\n",
+        "the spaced stand-in did not run directly"
+    );
 }
 
 /// Same-label fixtures remain independent while both child executions are pending.

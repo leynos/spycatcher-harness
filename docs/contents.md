@@ -63,6 +63,9 @@ documentation set.
   records the repository's Rust build configuration decision.
 - [ADR 0003: Resolve locales to shipped catalogues](adrs/adr-0003-resolve-locales-to-shipped-catalogues-with-per-language-rules.md)
   records the deterministic locale resolution rules.
+- [ADR 0004: Adopt Verus through rust-prover-tools](adrs/adr-0004-adopt-verus-through-rust-prover-tools.md)
+  records where the prover comes from and why proof runs sit outside the commit
+  gates.
 - [Debugging plan for fake-program text-busy failures](debugging/debugging-plan-2026-10-14-fake-program-text-busy.md)
   captures investigation notes for a recurring test failure.
 

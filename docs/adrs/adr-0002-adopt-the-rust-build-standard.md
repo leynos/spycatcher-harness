@@ -4,10 +4,8 @@
 
 Accepted on 2026-10-03: apply the estate Rust build standard while retaining
 LLVM as a documented exception. See [Amendments](#amendments) for the later
-toolchain-pin and filename updates, neither of which changed the decision.
-
-Amended by ADR-0004 (2026-11-14): the Cranelift review date is now 14 May 2027.
-The decision to retain LLVM is unchanged.
+toolchain-pin, review-date, and filename updates, none of which changed the
+decision.
 
 ## Date
 
@@ -80,6 +78,15 @@ backend and records Cranelift as disabled and opt-in only, with its review on
 tracking-issue attribution in the Decision and in the 2026-10-31 amendment; the
 text above is kept as the record at the time. The decision to retain LLVM is
 unchanged.
+
+### 2026-12-16: "ADR-0004" in this record names concordat's
+
+The number `0004` is ambiguous now that this repository has its own ADR 0004,
+which adopts Verus through `rust-prover-tools`. Every reference to "ADR-0004"
+in the 2026-11-14 update above means concordat's Cranelift record, not the
+local one. The update text is left as it was written; this addendum supplies
+the disambiguation rather than rewriting a dated entry, and the Status summary
+above now points here for it.
 
 [adr-0004]: https://github.com/leynos/concordat/blob/main/docs/adrs/adr-0004-cranelift-is-not-part-of-the-rust-build-standard.md
 
