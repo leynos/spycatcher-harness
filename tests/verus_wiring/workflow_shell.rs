@@ -13,27 +13,156 @@ use super::workflow_yaml::{Field, Scanned, Scanner, unquote};
 ///
 /// A bare built-in shell name (`bash`, `sh`, `pwsh`, `powershell`, `cmd`) is
 /// accepted because GitHub supplies its invocation template. An explicit
-/// command template is accepted only when it invokes a known shell or
-/// interpreter and forwards the script via a `{0}` or `{1}` placeholder.
+/// command template is accepted only when it invokes a known shell with options
+/// that execute a script file and names the script through `{0}` or `{1}`.
+/// Options that only check syntax (`-n`) or evaluate inline text (`-c`) do not
+/// execute the script file, so templates using them are rejected.
 fn executes_template(template: &str) -> bool {
     let value = unquote(template.trim());
-    if matches!(
-        value,
-        "bash" | "sh" | "pwsh" | "powershell" | "cmd" | "python" | "python3"
-    ) {
+    if is_builtin_shell(value) {
         return true;
     }
     let mut words = value.split_whitespace();
     let Some(program) = words.next() else {
         return false;
     };
-    let program_name = program.rsplit('/').next().unwrap_or(program);
-    let is_interpreter = matches!(
-        program_name,
-        "bash" | "sh" | "zsh" | "pwsh" | "powershell" | "cmd" | "python" | "python3"
-    );
-    let forwards_script = words.any(|word| word.contains("{0}") || word.contains("{1}"));
-    is_interpreter && forwards_script
+    let Some(interpreter) = interpreter(program) else {
+        return false;
+    };
+    let args: Vec<&str> = words.collect();
+    options_execute_script(interpreter, &args)
+}
+
+/// The shell or interpreter families whose option syntax the guard understands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Interpreter {
+    /// A POSIX shell such as `bash`, `sh`, or `zsh`.
+    Shell,
+    /// PowerShell on any platform.
+    PowerShell,
+    /// Windows `cmd.exe`.
+    Cmd,
+    /// Python 3.
+    Python,
+}
+
+/// Parses a shell or interpreter program name, including a directory prefix.
+fn interpreter(program: &str) -> Option<Interpreter> {
+    match program.rsplit('/').next().unwrap_or(program) {
+        "bash" | "sh" | "zsh" => Some(Interpreter::Shell),
+        "pwsh" | "powershell" => Some(Interpreter::PowerShell),
+        "cmd" => Some(Interpreter::Cmd),
+        "python" | "python3" => Some(Interpreter::Python),
+        _ => None,
+    }
+}
+
+/// Returns whether `value` is a bare shell or interpreter name GitHub accepts.
+fn is_builtin_shell(value: &str) -> bool {
+    matches!(
+        value,
+        "bash" | "sh" | "pwsh" | "powershell" | "cmd" | "python" | "python3"
+    )
+}
+
+/// Returns whether `word` forwards the script via a `{0}` or `{1}` placeholder.
+fn contains_placeholder(word: &str) -> bool { word.contains("{0}") || word.contains("{1}") }
+
+/// Returns whether `args` run a script file through the placeholder.
+///
+/// The placeholder must be the positional script argument and must not be
+/// consumed as an option value. `bash -n {0}`, `bash -c true {0}`, `bash -xc
+/// {0}` and `bash -o {0}` are rejected; `bash -e {0}` and `bash -o pipefail
+/// {0}` remain valid because they still execute the script.
+fn options_execute_script(interpreter: Interpreter, args: &[&str]) -> bool {
+    if interpreter == Interpreter::PowerShell {
+        return pwsh_executes_script(args);
+    }
+    script_argument(interpreter, args).is_some_and(contains_placeholder)
+}
+
+/// Returns whether PowerShell options pass the placeholder to `-File`.
+fn pwsh_executes_script(args: &[&str]) -> bool {
+    let [flag, script] = args else {
+        return false;
+    };
+    flag.eq_ignore_ascii_case("-File") && contains_placeholder(script)
+}
+
+/// Returns the first positional script argument, or `None` when execution is
+/// disabled or no script argument remains.
+fn script_argument<'a>(interpreter: Interpreter, args: &[&'a str]) -> Option<&'a str> {
+    let mut pending_value = false;
+    let mut options_end = false;
+    for arg in args {
+        if pending_value {
+            pending_value = false;
+            continue;
+        }
+        if options_end || !is_option(interpreter, arg) {
+            return Some(*arg);
+        }
+        if *arg == "--" {
+            options_end = true;
+            continue;
+        }
+        if is_non_executing_option(interpreter, arg) {
+            return None;
+        }
+        pending_value = option_takes_value(interpreter, arg);
+    }
+    None
+}
+
+/// Returns whether `arg` is an option word rather than a script argument.
+fn is_option(interpreter: Interpreter, arg: &str) -> bool {
+    if interpreter == Interpreter::Cmd {
+        arg.starts_with('/')
+    } else {
+        arg.starts_with('-') && arg != "-"
+    }
+}
+
+/// Returns whether an argument is an option that prevents script execution.
+fn is_non_executing_option(interpreter: Interpreter, arg: &str) -> bool {
+    match interpreter {
+        Interpreter::Cmd => matches!(arg, "/c" | "/C" | "/k" | "/K"),
+        Interpreter::Python => python_option(arg),
+        Interpreter::Shell => shell_option(arg),
+        Interpreter::PowerShell => false,
+    }
+}
+
+/// Returns whether a shell option disables execution or evaluates inline text.
+fn shell_option(arg: &str) -> bool {
+    if arg.starts_with("--") {
+        return matches!(arg, "--command" | "--syntax-only");
+    }
+    short_option_has(arg, &['n', 'c'])
+}
+
+/// Returns whether a Python option evaluates inline code or a module.
+fn python_option(arg: &str) -> bool {
+    if arg.starts_with("--") {
+        return matches!(arg, "--command" | "--syntax-only" | "--module");
+    }
+    short_option_has(arg, &['c', 'm'])
+}
+
+/// Returns whether a short option cluster contains any letter in `letters`.
+fn short_option_has(arg: &str, letters: &[char]) -> bool {
+    arg.starts_with('-')
+        && !arg.starts_with("--")
+        && arg.chars().skip(1).any(|ch| letters.contains(&ch))
+}
+
+/// Returns whether `arg` consumes the following word as its value.
+fn option_takes_value(interpreter: Interpreter, arg: &str) -> bool {
+    match interpreter {
+        Interpreter::Python => matches!(arg, "-W" | "-X"),
+        Interpreter::Shell => matches!(arg, "-o" | "-O" | "--rcfile" | "--init-file"),
+        Interpreter::Cmd | Interpreter::PowerShell => false,
+    }
 }
 
 /// An effective shell setting for one `run:` step.

@@ -108,31 +108,48 @@ impl<'a> Text<'a> {
         }
     }
 
-    /// Removes leading whitespace and GNU Make's `override` and `export`
-    /// directives from the line, reporting whether `override` was present.
+    /// Removes leading whitespace and GNU Make's `override`, `export` and
+    /// `private` modifiers from the line, reporting whether `override` was
+    /// present.
     ///
-    /// Both directives still assign the variable, so ignoring one would let a
-    /// later `override PROVER_TOOLS = echo ...` slip past the wiring checks.
+    /// Modifiers still assign the variable, so ignoring one would let a later
+    /// `override PROVER_TOOLS = echo ...` slip past the wiring checks.
     /// `override` also gives the assignment priority over later ordinary
-    /// assignments, which the caller must preserve.
+    /// assignments, which the caller must preserve. A modifier is only removed
+    /// when a variable name follows it, so an assignment to a variable named
+    /// `private`, `export`, or `override` remains a normal assignment.
     fn without_directives(self) -> (Self, bool) {
         let mut text = self.0.trim_start_matches([' ', '\t']);
         let mut is_override = false;
         loop {
-            let stripped = ["override", "export"].into_iter().find_map(|directive| {
-                let after = text.strip_prefix(directive)?;
-                after
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_whitespace)
-                    .then(|| (directive, after.trim_start()))
-            });
-            let Some((directive, rest)) = stripped else {
+            let Some((directive, rest)) = Self::strip_modifier(text) else {
                 return (Self(text), is_override);
             };
             is_override |= directive == "override";
             text = rest;
         }
+    }
+
+    /// Returns a leading GNU Make variable modifier and the text after it.
+    ///
+    /// A modifier only counts when a variable name follows it, so `private = x`
+    /// stays an assignment to the variable `private` rather than a modifier with an
+    /// empty name.
+    fn strip_modifier(text: &str) -> Option<(&'static str, &str)> {
+        ["override", "export", "private"]
+            .into_iter()
+            .find_map(|directive| {
+                let after = text.strip_prefix(directive)?;
+                if !after.chars().next().is_some_and(char::is_whitespace) {
+                    return None;
+                }
+                let rest = after.trim_start();
+                let starts_name = rest
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| !matches!(ch, '=' | ':' | '+' | '!' | '?'));
+                starts_name.then_some((directive, rest))
+            })
     }
 
     /// Returns whether the text is a plausible Make variable name.

@@ -975,8 +975,11 @@ wiring between a merged change and an unrun proof. It parses the real
   their long forms. Make variables in the recipe and flags are expanded before
   the command is judged, so a variable that expands to a no-op or a printer
   does not pass. A later rule with an inline or tab-only recipe replaces the
-  earlier recipe, an `override` assignment outranks later ordinary ones, and a
-  target-specific assignment that overrides a proof variable is rejected.
+  earlier recipe, an `override` assignment (including an append) outranks later
+  ordinary ones, and a target-specific assignment that overrides a proof
+  variable — including variables the proof command references transitively and
+  `private`, `override` or `export` modifiers — is rejected. A gate recipe
+  whose Make variables cannot be resolved is also rejected.
 - The workflow's proof step runs `make verus` as a one-line step command, and
   the prover is installed through the pinned `install-prover-tools` action at a
   commit revision. A multi-line `run: |` script is treated as data, because

@@ -21,6 +21,14 @@ mod bindings;
 #[path = "expander.rs"]
 mod expander;
 
+/// One recipe line after Make variable expansion.
+pub enum RecipeLine {
+    /// The command text Make would run.
+    Known(String),
+    /// A Make variable in the line has an unknown shell-derived value.
+    Unknown(String),
+}
+
 /// A Makefile, read the way Make reads it.
 pub struct Makefile {
     /// The rules, in file order.
@@ -148,15 +156,15 @@ impl Makefile {
     /// A gate may hide the proof target behind a variable such as
     /// `PROOF_TARGET = verus`, so the gate check reads the command Make would
     /// run rather than the raw recipe text. A shell-derived value cannot be
-    /// expanded, so that line is returned as written, keeping the check
-    /// fail-closed.
-    pub fn expanded_recipe(&self, target: &str) -> Vec<String> {
+    /// expanded, so the line is reported as unknown and callers fail closed
+    /// rather than treating the raw text as safe.
+    pub fn expanded_recipe(&self, target: &str) -> Vec<RecipeLine> {
         self.recipe(target)
             .into_iter()
             .map(|line| {
                 Expander::new(&self.variables)
                     .expand(line)
-                    .unwrap_or_else(|| line.to_owned())
+                    .map_or_else(|| RecipeLine::Unknown(line.to_owned()), RecipeLine::Known)
             })
             .collect()
     }
@@ -241,13 +249,16 @@ impl Makefile {
             "VERUS_FLAGS",
             "VERUS_INSTALL_FLAGS",
         ];
-        let mut names: Vec<String> = NAMED.into_iter().map(str::to_owned).collect();
-        let raw_values = [
-            self.raw_value("PROVER_TOOLS"),
-            self.raw_value("VERUS_FLAGS"),
-        ];
-        for raw in raw_values.into_iter().flatten() {
-            names.extend(Expander::referenced_names(&raw));
+        let mut names = Vec::new();
+        let mut pending: Vec<String> = NAMED.into_iter().map(str::to_owned).collect();
+        while let Some(name) = pending.pop() {
+            if names.contains(&name) {
+                continue;
+            }
+            if let Some(raw) = self.raw_value(&name) {
+                pending.extend(Expander::referenced_names(&raw));
+            }
+            names.push(name);
         }
         names
     }

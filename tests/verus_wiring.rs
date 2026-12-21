@@ -50,7 +50,7 @@ mod workflow_yaml;
 
 use filters::{Pattern, WATCHED_PATHS, excludes_after};
 use paths::Trigger;
-use reader::Makefile;
+use reader::{Makefile, RecipeLine};
 use recipe::runs_prover;
 use workflow::Workflow;
 
@@ -274,19 +274,24 @@ fn reachable_targets(makefile: &Makefile, gate: &str) -> Vec<String> {
 /// puts the proof inside the gate exactly as a direct recipe line does.
 fn proof_recipe(makefile: &Makefile, gate: &str, reached: &[String]) -> Option<String> {
     for target in reached {
-        let Some(line) = makefile
-            .expanded_recipe(target)
-            .into_iter()
-            .find(|line| line.contains("verus"))
-        else {
-            continue;
-        };
-        let runs = if target == gate {
-            format!("`{gate}` runs a Verus step")
-        } else {
-            format!("`{gate}` reaches `{target}`, which runs a Verus step")
-        };
-        return Some(format!("{runs}: {line}"));
+        for line in makefile.expanded_recipe(target) {
+            let subject = if target == gate {
+                format!("`{gate}`")
+            } else {
+                format!("`{gate}` reaches `{target}`, which")
+            };
+            let text = match line {
+                RecipeLine::Known(text) => text,
+                RecipeLine::Unknown(raw) => {
+                    return Some(format!(
+                        "{subject} has a recipe that cannot be expanded: {raw}"
+                    ));
+                }
+            };
+            if text.contains("verus") {
+                return Some(format!("{subject} runs a Verus step: {text}"));
+            }
+        }
     }
     None
 }

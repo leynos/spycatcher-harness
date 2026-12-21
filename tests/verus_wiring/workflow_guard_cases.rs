@@ -93,6 +93,36 @@ fn the_validator_rejects_unsafe_make_options(#[case] line: &str) {
     proof_step("      - run: make verus\n        shell: echo {0}\n"),
     "never runs `make verus`"
 )]
+#[case::step_shell_syntax_check_only(
+    proof_step("      - run: make verus\n        shell: bash -n {0}\n"),
+    "never runs `make verus`"
+)]
+#[case::step_shell_inline_command(
+    proof_step("      - run: make verus\n        shell: bash -c true {0}\n"),
+    "never runs `make verus`"
+)]
+#[case::step_shell_short_option_cluster(
+    proof_step("      - run: make verus\n        shell: bash -xc true {0}\n"),
+    "never runs `make verus`"
+)]
+#[case::step_shell_option_consumes_placeholder(
+    proof_step("      - run: make verus\n        shell: bash -o {0}\n"),
+    "never runs `make verus`"
+)]
+#[case::job_default_shell_syntax_check(
+    proof_step("      - run: make verus\n").replace(
+        "  verus:\n",
+        "  verus:\n    defaults:\n      run:\n        shell: bash -n {0}\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::workflow_default_shell_inline_command(
+    proof_step("      - run: make verus\n").replace(
+        "jobs:\n",
+        "defaults:\n  run:\n    shell: bash -c true {0}\njobs:\n"
+    ),
+    "never runs `make verus`"
+)]
 #[case::job_default_shell_echoes_script(
     proof_step("      - run: make verus\n").replace(
         "  verus:\n",
@@ -158,6 +188,30 @@ fn a_nested_job_env_if_field_is_accepted() {
     let workflow = proof_step("      - run: make verus\n")
         .replace("  verus:\n", "  verus:\n    env:\n      if: 'false'\n");
     assert_accepted(&workflow);
+}
+
+/// A valid explicit shell template forwarding the script is accepted.
+#[test]
+fn a_valid_explicit_shell_is_accepted() {
+    assert_accepted(&proof_step(
+        "      - run: make verus\n        shell: bash --noprofile --norc {0}\n",
+    ));
+}
+
+/// An execution-preserving errexit option still forwards the script.
+#[test]
+fn a_shell_with_errexit_is_accepted() {
+    assert_accepted(&proof_step(
+        "      - run: make verus\n        shell: bash -e {0}\n",
+    ));
+}
+
+/// The bare default shell name remains a positive control.
+#[test]
+fn the_default_shell_name_is_accepted() {
+    assert_accepted(&proof_step(
+        "      - run: make verus\n        shell: bash\n",
+    ));
 }
 
 /// A step's own shell setting can override a non-executing job default.

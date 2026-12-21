@@ -66,6 +66,18 @@ fn assert_accepted(makefile: &str) {
     ),
     "never invokes the prover-tools CLI"
 )]
+#[case::override_append_sets_priority(
+    format!(
+        "{GOOD_MAKEFILE}PROVER_TOOLS = :\noverride PROVER_TOOLS += :\nPROVER_TOOLS = uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+    ),
+    "never invokes the prover-tools CLI"
+)]
+#[case::ordinary_append_ignored_by_override_append(
+    format!(
+        "{GOOD_MAKEFILE}PROVER_TOOLS = :\noverride PROVER_TOOLS += :\nPROVER_TOOLS += uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+    ),
+    "never invokes the prover-tools CLI"
+)]
 #[case::target_specific_proof_override(
     format!("{GOOD_MAKEFILE}\nverus: PROVER_TOOLS = :\n"),
     "target-specific assignment overrides a proof variable"
@@ -84,6 +96,36 @@ fn assert_accepted(makefile: &str) {
     ),
     "target-specific assignment overrides a proof variable"
 )]
+#[case::target_specific_private_proof_override(
+    format!("{GOOD_MAKEFILE}\nverus: private PROVER_TOOLS = :\n"),
+    "target-specific assignment overrides a proof variable"
+)]
+#[case::target_specific_private_override_order(
+    format!("{GOOD_MAKEFILE}\nverus: private override PROVER_TOOLS = :\n"),
+    "target-specific assignment overrides a proof variable"
+)]
+#[case::target_specific_override_private_order(
+    format!("{GOOD_MAKEFILE}\nverus: override private VERUS_FLAGS = --proof-file verus/other.rs\n"),
+    "target-specific assignment overrides a proof variable"
+)]
+#[case::target_specific_export_private_order(
+    format!("{GOOD_MAKEFILE}\nverus: export private PROVER_TOOLS = :\n"),
+    "target-specific assignment overrides a proof variable"
+)]
+#[case::target_specific_transitive_proof_override(
+    format!(
+        "{}\nverus: BIN = :\n",
+        GOOD_MAKEFILE.replace(
+            "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+            concat!(
+                "BIN ?= prover-tools\n",
+                "UV ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" $(BIN)\n",
+                "PROVER_TOOLS ?= $(UV)\n",
+            )
+        )
+    ),
+    "target-specific assignment overrides a proof variable"
+)]
 #[case::different_repository_with_full_hash(
     GOOD_MAKEFILE.replace(
         "git+https://github.com/leynos/rust-prover-tools@",
@@ -95,69 +137,76 @@ fn the_validator_rejects_makefile_bypasses(#[case] makefile: String, #[case] pro
     assert_rejected(&makefile, problem);
 }
 
-/// Blank line after a repeated header must not replace the earlier recipe.
-#[test]
-fn a_blank_line_redefinition_keeps_the_proof_recipe() {
-    assert_accepted(&format!("{GOOD_MAKEFILE}\nverus:\n\n"));
-}
+/// Returns the good Makefile without the `all` aggregate gate.
+fn without_all_target() -> String { GOOD_MAKEFILE.replace("all: check-fmt lint test\n", "") }
 
-/// An inline recipe after `;` is still a recipe Make runs.
-#[test]
-fn an_inline_proof_recipe_is_accepted() {
-    let makefile = format!("{GOOD_MAKEFILE}\nverus: ; @$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n");
-    assert_accepted(&makefile);
-}
+#[rstest]
+#[case::blank_line_redefinition(format!("{GOOD_MAKEFILE}\nverus:\n\n"))]
+#[case::inline_proof_recipe(format!(
+    "{GOOD_MAKEFILE}\nverus: ; @$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n"
+))]
+#[case::later_override_replaces_earlier_override(format!(
+    "{GOOD_MAKEFILE}override PROVER_TOOLS = :\noverride PROVER_TOOLS = uv tool run --from \
+     \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+))]
+#[case::non_proof_target_assignment(format!(
+    "{GOOD_MAKEFILE}\nyamllint: SHELL := bash\n"
+))]
+#[case::undefined_variable_expands_to_empty_text(GOOD_MAKEFILE.replace(
+    "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+    concat!(
+        "PREFIX := $(UNDEFINED)\n",
+        "PROVER_TOOLS ?= $(PREFIX) uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+    ),
+))]
+#[case::later_override_replaces_override_append(format!(
+    "{GOOD_MAKEFILE}PROVER_TOOLS = :\noverride PROVER_TOOLS += :\noverride PROVER_TOOLS = uv tool \
+     run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
+))]
+#[case::variable_named_private_is_accepted(GOOD_MAKEFILE.replace(
+    "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+    concat!(
+        "private ?= uv\n",
+        "PROVER_TOOLS ?= $(private) tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+    ),
+))]
+#[case::transitive_proof_command_is_accepted(GOOD_MAKEFILE.replace(
+    "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
+    concat!(
+        "BIN ?= prover-tools\n",
+        "UV ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" $(BIN)\n",
+        "PROVER_TOOLS ?= $(UV)\n",
+    ),
+))]
+fn accepted_makefile_variants_validate(#[case] makefile: String) { assert_accepted(&makefile); }
 
-/// A later `override` replaces an earlier override binding.
-#[test]
-fn a_later_override_replaces_an_earlier_override() {
-    let makefile = format!(
-        "{GOOD_MAKEFILE}override PROVER_TOOLS = :\noverride PROVER_TOOLS = uv tool run --from \
-         \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
-    );
-    assert_accepted(&makefile);
-}
-
-/// Non-proof target-specific variables remain valid, as real `yamllint` uses.
-#[test]
-fn a_non_proof_target_assignment_is_accepted() {
-    assert_accepted(&format!("{GOOD_MAKEFILE}\nyamllint: SHELL := bash\n"));
-}
-
-/// An undefined Make variable expands to empty text, so a valid prefix works.
-#[test]
-fn an_undefined_variable_expands_to_empty_text() {
-    let makefile = GOOD_MAKEFILE.replace(
-        "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
-        concat!(
-            "PREFIX := $(UNDEFINED)\n",
-            "PROVER_TOOLS ?= $(PREFIX) uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" \
-             prover-tools\n",
-        ),
-    );
-    assert_accepted(&makefile);
-}
-
-/// A gate recipe that becomes `verus` through a variable is rejected.
-#[test]
-fn a_gate_recipe_is_expanded_before_the_verus_check() {
-    let without_all = GOOD_MAKEFILE.replace("all: check-fmt lint test\n", "");
-    let makefile = format!("{without_all}PROOF_TARGET = verus\nlint:\n\t$(MAKE) $(PROOF_TARGET)\n");
+#[rstest]
+#[case::gate_recipe_expands_to_verus(
+    format!(
+        "{}PROOF_TARGET = verus\nlint:\n\t$(MAKE) $(PROOF_TARGET)\n",
+        without_all_target()
+    ),
+    "`lint` runs a Verus step"
+)]
+#[case::unknown_gate_variable_cannot_hide_proof(
+    format!(
+        "{}PROOF_TARGET != printf verus\nlint:\n\t$(MAKE) $(PROOF_TARGET)\n",
+        without_all_target()
+    ),
+    "`lint` has a recipe that cannot be expanded"
+)]
+fn gate_recipe_problems_are_rejected(#[case] makefile: String, #[case] problem: &str) {
     let found = gate_problem(&Makefile::new(&makefile))
-        .expect("the policy check accepted a variable-based Verus gate");
-    assert!(
-        found.contains("`lint` runs a Verus step"),
-        "expected the gate rejection in {found:?}"
-    );
+        .expect("the policy check accepted a broken gate recipe");
+    assert!(found.contains(problem), "expected {problem:?} in {found:?}");
 }
 
 /// A gate recipe that expands to a non-Verus helper is still accepted.
 #[test]
 fn a_non_verus_expanded_gate_recipe_is_accepted() {
-    let without_all = GOOD_MAKEFILE.replace("all: check-fmt lint test\n", "");
     let makefile = format!(
-        "{without_all}PROOF_TARGET = helper\nlint:\n\t$(MAKE) $(PROOF_TARGET)\nhelper:\n\tcargo \
-         check\n"
+        "{}PROOF_TARGET = helper\nlint:\n\t$(MAKE) $(PROOF_TARGET)\nhelper:\n\tcargo check\n",
+        without_all_target()
     );
     let problem = gate_problem(&Makefile::new(&makefile));
     assert_eq!(

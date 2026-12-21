@@ -118,6 +118,7 @@ fn replace_binding(variables: &mut Vec<Binding>, binding: Binding) {
 
 /// Appends a `+=` assignment, preserving recursive or simple flavour.
 fn append_binding(variables: &mut Vec<Binding>, assignment: Assignment) {
+    let is_override = assignment.is_override;
     let Some(at) = variables
         .iter()
         .position(|binding| binding.name == assignment.name)
@@ -126,7 +127,7 @@ fn append_binding(variables: &mut Vec<Binding>, assignment: Assignment) {
             name: assignment.name,
             flavour: Flavour::Recursive,
             value: Some(assignment.value),
-            is_override: assignment.is_override,
+            is_override,
         });
         return;
     };
@@ -138,6 +139,7 @@ fn append_binding(variables: &mut Vec<Binding>, assignment: Assignment) {
         Flavour::Simple => Expander::new(variables).expand(&assignment.value),
     };
     if let Some(binding) = variables.get_mut(at) {
+        binding.is_override |= is_override;
         binding.value = binding
             .value
             .as_ref()
