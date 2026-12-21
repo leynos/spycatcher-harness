@@ -992,7 +992,9 @@ wiring between a merged change and an unrun proof. It parses the real
   only when the effective shell, resolved step over job over workflow
   `defaults.run.shell`, actually executes the script. Explicit templates must
   end in a standalone `{0}` script argument. The guard accepts known options
-  such as `bash -e -o pipefail {0}` and rejects unknown combinations.
+  such as `bash -e -o pipefail {0}` and rejects unknown combinations. Inline
+  mappings for `defaults` or `defaults.run` require an explicit shell at a more
+  specific scope because the reader only inspects block mappings.
 - Both the `pull_request` and `push` triggers list every watched path and no
   `!` filter after the last positive cover of that path excludes it or a
   subpath of it; a negation before a later positive cover is re-included. A

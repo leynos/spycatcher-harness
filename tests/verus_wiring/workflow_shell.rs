@@ -49,6 +49,8 @@ fn bash_options(options: &[&str]) -> bool {
 pub enum ShellSetting<'a> {
     /// No explicit shell, so GitHub's default applies.
     Default,
+    /// A mapping the line reader cannot inspect safely.
+    Unsupported,
     /// An explicit shell command template.
     Explicit(&'a str),
 }
@@ -58,6 +60,7 @@ impl ShellSetting<'_> {
     pub fn executes(self) -> bool {
         match self {
             Self::Default => true,
+            Self::Unsupported => false,
             Self::Explicit(template) => executes_template(template),
         }
     }
@@ -81,7 +84,7 @@ pub fn step_shell<'a>(fields: &[Field<'a>], inherited: ShellSetting<'a>) -> Shel
 /// zero for workflow-level defaults, four for a job's. Only direct mapping
 /// fields are read and scalar bodies are skipped, so a `shell:` nested under
 /// another key or printed in a block body is ignored.
-pub fn defaults_shell<'a>(lines: &[&'a str], owner_indent: usize) -> Option<&'a str> {
+pub fn defaults_shell<'a>(lines: &[&'a str], owner_indent: usize) -> Option<ShellSetting<'a>> {
     let mut scanner = Scanner::new();
     let mut scan = DefaultsScan::new(owner_indent);
     for raw in lines {
@@ -101,7 +104,7 @@ struct DefaultsScan<'a> {
     /// Whether the current block is that mapping's `defaults.run` mapping.
     in_run: bool,
     /// The `shell:` value found, if any.
-    found: Option<&'a str>,
+    found: Option<ShellSetting<'a>>,
 }
 
 impl<'a> DefaultsScan<'a> {
@@ -124,11 +127,12 @@ impl<'a> DefaultsScan<'a> {
             return;
         };
         if self.is_owner_line(line) {
-            self.close_owner(line);
+            self.in_defaults = self.is_defaults_field(line) && self.open_mapping(field);
+            self.in_run = false;
         } else if self.is_run_line(line) {
-            self.in_run = true;
+            self.in_run = self.open_mapping(field);
         } else if self.is_shell_line(line) {
-            self.found = Some(field.value);
+            self.found = Some(ShellSetting::Explicit(field.value));
         } else if line.indent <= self.field_indent() {
             self.in_run = false;
         }
@@ -139,10 +143,14 @@ impl<'a> DefaultsScan<'a> {
         line.indent <= self.owner_indent && !line.starts_step
     }
 
-    /// Opens or closes the `defaults:` mapping at an owner-level field.
-    fn close_owner(&mut self, line: Scanned<'_>) {
-        self.in_defaults = self.is_defaults_field(line);
-        self.in_run = false;
+    /// Enter a block mapping or record that its inline value is opaque.
+    /// For example, `run: {shell: bash}` cannot be read as a nested block.
+    fn open_mapping(&mut self, field: Field<'_>) -> bool {
+        if field.value.is_empty() {
+            return true;
+        }
+        self.found = Some(ShellSetting::Unsupported);
+        false
     }
 
     /// Returns whether `line` is the owner's own `defaults:` key.

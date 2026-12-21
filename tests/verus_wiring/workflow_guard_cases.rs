@@ -93,6 +93,20 @@ fn the_validator_rejects_unsafe_make_options(#[case] line: &str) {
     proof_step("      - run: make verus\n        shell: echo {0}\n"),
     "never runs `make verus`"
 )]
+#[case::flow_job_defaults(
+    proof_step("      - run: make verus\n").replace(
+        "  verus:\n",
+        "  verus:\n    defaults: {run: {shell: 'echo {0}'}}\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::flow_workflow_run(
+    proof_step("      - run: make verus\n").replace(
+        "jobs:\n",
+        "defaults:\n  run: {shell: 'echo {0}'}\njobs:\n"
+    ),
+    "never runs `make verus`"
+)]
 #[case::step_shell_noexec(
     proof_step("      - run: make verus\n        shell: bash -o noexec {0}\n"),
     "never runs `make verus`"
@@ -234,13 +248,27 @@ fn the_default_shell_name_is_accepted() {
     ));
 }
 
-/// A step's own shell setting can override a non-executing job default.
+/// An explicit job shell overrides an opaque workflow mapping.
 #[test]
-fn a_step_shell_overrides_a_job_default() {
-    let workflow = proof_step("      - run: make verus\n        shell: bash\n").replace(
-        "  verus:\n",
-        "  verus:\n    defaults:\n      run:\n        shell: echo {0}\n",
+fn job_shell_overrides_flow_defaults() {
+    let workflow = proof_step("      - run: make verus\n").replace(
+        "jobs:\n  verus:\n",
+        "defaults: {run: {shell: 'echo {0}'}}\njobs:\n  verus:\n    defaults:\n      run:\n        shell: bash\n",
     );
+    assert!(
+        workflow.contains("defaults: {run:"),
+        "expected flow defaults in fixture"
+    );
+    assert_accepted(&workflow);
+}
+
+/// A step's own shell setting can override a non-executing job default.
+#[rstest]
+#[case("  verus:\n    defaults:\n      run:\n        shell: echo {0}\n")]
+#[case("  verus:\n    defaults: {run: {shell: 'echo {0}'}}\n")]
+fn a_step_shell_overrides_a_job_default(#[case] job: &str) {
+    let workflow =
+        proof_step("      - run: make verus\n        shell: bash\n").replace("  verus:\n", job);
     assert_accepted(&workflow);
 }
 

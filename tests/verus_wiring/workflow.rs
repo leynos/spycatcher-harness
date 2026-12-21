@@ -65,8 +65,7 @@ impl<'a> Job<'a> {
         commands: &mut Vec<String>,
         uses: &mut Vec<String>,
     ) {
-        let job_shell = defaults_shell(&self.lines, JOB_FIELD_INDENT)
-            .map_or(workflow_shell, ShellSetting::Explicit);
+        let job_shell = defaults_shell(&self.lines, JOB_FIELD_INDENT).unwrap_or(workflow_shell);
         for step in self.steps() {
             if step.executes() {
                 step.record_into(job_shell, commands, uses);
@@ -259,8 +258,7 @@ impl Workflow {
     /// collected only when its effective shell actually executes the script.
     pub fn new(text: String) -> Self {
         let all_lines: Vec<&str> = text.lines().collect();
-        let workflow_shell =
-            defaults_shell(&all_lines, 0).map_or(ShellSetting::Default, ShellSetting::Explicit);
+        let workflow_shell = defaults_shell(&all_lines, 0).unwrap_or(ShellSetting::Default);
         let mut commands = Vec::new();
         let mut uses = Vec::new();
         for job in jobs(&text) {

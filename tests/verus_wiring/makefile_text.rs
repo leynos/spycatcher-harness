@@ -83,8 +83,7 @@ impl<'a> Text<'a> {
         let Some((head, rest)) = self.0.split_once(':') else {
             return Line::Other;
         };
-        // A target name never carries `=` or `$`; directives and odd text do.
-        if head.contains('=') || head.contains('$') {
+        if head.contains('=') {
             return Line::Other;
         }
         let target = head.trim().to_owned();
@@ -96,6 +95,11 @@ impl<'a> Text<'a> {
         // recipe, because the value may itself contain `;` or `=`.
         if let Some(name) = Text(&body).target_assignment_name() {
             return Line::TargetAssignment { target, name };
+        }
+        // Computed targets can still override proof variables. Only their
+        // prerequisite lists are outside the literal rule model.
+        if head.contains('$') {
+            return Line::Other;
         }
         let (prerequisites, inline_recipe) = match body.split_once(';') {
             Some((before, after)) => (before, Some(after.trim().to_owned())),

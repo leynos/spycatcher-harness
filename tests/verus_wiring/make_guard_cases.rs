@@ -72,6 +72,10 @@ fn assert_accepted(makefile: &str) {
     ),
     "never invokes the prover-tools CLI"
 )]
+#[case::computed_target_name(
+    format!("{GOOD_MAKEFILE}PROOF_TARGET := verus\n$(PROOF_TARGET): PROVER_TOOLS = :\n"),
+    "target-specific assignment overrides a proof variable"
+)]
 #[case::computed_target_variable(
     format!("{GOOD_MAKEFILE}PROOF_NAME = PROVER_TOOLS\nverus: $(PROOF_NAME) = :\n"),
     "target-specific assignment overrides a proof variable"
@@ -146,6 +150,9 @@ fn without_all_target() -> String { GOOD_MAKEFILE.replace("all: check-fmt lint t
         "override PROVER_TOOLS += prover-tools\n",
         "PROVER_TOOLS += --help\n",
     )
+))]
+#[case::computed_unrelated_target(format!(
+    "{GOOD_MAKEFILE}OTHER := yamllint\n$(OTHER): SHELL := bash\n$(OTHER): helper\n"
 ))]
 #[case::computed_prerequisite(format!("{GOOD_MAKEFILE}verus: $(EXTRA_DEPS)\n"))]
 #[case::blank_line_redefinition(format!("{GOOD_MAKEFILE}\nverus:\n\n"))]
