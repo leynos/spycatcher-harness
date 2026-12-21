@@ -14,12 +14,6 @@ use super::{
 pub(super) struct Text<'a>(pub(super) &'a str);
 
 impl Text<'_> {
-    /// Returns whether the line begins a workflow step.
-    pub(super) fn starts_step(self) -> bool {
-        let trimmed = self.0.trim_start();
-        trimmed.starts_with("- ") || trimmed == "-"
-    }
-
     /// Returns the number of leading spaces.
     pub(super) fn indent(self) -> usize { self.0.len() - self.0.trim_start().len() }
 
@@ -109,27 +103,17 @@ impl<'a> Step<'a> {
     /// mapping's indent count.
     fn direct_fields(&self) -> Vec<Field<'a>> {
         let mut yaml = crate::workflow_yaml::Scanner::new();
-        let mut fields = Vec::new();
-        for line in &self.lines {
-            let Some(parsed) = yaml.scan(line.0) else {
-                continue;
-            };
-            if self.is_direct_field(*line)
-                && let Some(field) = parsed.field
-            {
-                fields.push(field);
-            }
-        }
-        fields
-    }
-
-    /// Returns whether the line is a direct field of the step mapping.
-    ///
-    /// The step's own keys sit at one indent below its `- ` line, or beside it
-    /// on the same physical line. Anything deeper is nested under a key.
-    fn is_direct_field(&self, line: Text<'_>) -> bool {
-        let is_inline_field = line.starts_step() && line.indent() == self.indent;
-        is_inline_field || line.indent() == self.indent + 2
+        let mut column = None;
+        self.lines
+            .iter()
+            .filter_map(|line| yaml.scan(line.0))
+            .filter_map(|parsed| {
+                let field = parsed.field?;
+                // A bare dash has no field. Its first key sets the column too.
+                let direct = *column.get_or_insert(parsed.key_column);
+                (parsed.key_column == direct).then_some(field)
+            })
+            .collect()
     }
 }
 

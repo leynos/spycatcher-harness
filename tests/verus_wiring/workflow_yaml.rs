@@ -19,14 +19,8 @@ pub struct Field<'a> {
 }
 
 impl<'a> Field<'a> {
-    /// Parses a mapping field from one workflow line.
-    ///
-    /// A leading sequence marker (`- `) is removed because a step's fields sit
-    /// beside its hyphen. A line without a mapping colon, or a blank or
-    /// comment line, yields no field.
-    pub fn parse(raw: &'a str) -> Option<Self> {
-        let trimmed = raw.trim();
-        let content = trimmed.strip_prefix("- ").map_or(trimmed, str::trim_start);
+    /// Parses a mapping after the scanner has removed any sequence marker.
+    fn parse(content: &'a str) -> Option<Self> {
         if content.is_empty() || content.starts_with('#') {
             return None;
         }
@@ -62,6 +56,8 @@ impl<'a> Field<'a> {
 pub struct Scanned<'a> {
     /// The number of leading spaces.
     pub indent: usize,
+    /// Column of the mapping key after any sequence marker and whitespace.
+    pub key_column: usize,
     /// Whether the line is a sequence item.
     pub starts_step: bool,
     /// The mapping field on the line, if it carries one.
@@ -97,11 +93,15 @@ impl Scanner {
         if is_inert(trimmed) {
             return None;
         }
-        let starts_step = is_sequence_item(trimmed);
-        let parsed = Field::parse(raw);
-        self.open_scalar(parsed, indent, starts_step);
+        let item = trimmed.strip_prefix("- ");
+        let starts_step = item.is_some() || trimmed == "-";
+        let content = item.map_or(trimmed, str::trim_start);
+        let key_column = raw.trim_end().len() - content.len();
+        let parsed = Field::parse(content);
+        self.open_scalar(parsed, key_column);
         Some(Scanned {
             indent,
+            key_column,
             starts_step,
             field: parsed,
         })
@@ -134,12 +134,12 @@ impl Scanner {
     }
 
     /// Opens a block or quoted scalar for the next lines when `parsed` starts one.
-    fn open_scalar(&mut self, parsed: Option<Field<'_>>, indent: usize, starts_step: bool) {
+    fn open_scalar(&mut self, parsed: Option<Field<'_>>, key_column: usize) {
         let Some(field) = parsed else {
             return;
         };
         if field.opens_block_scalar() {
-            self.scalar = Some(block_scalar_indent(indent, starts_step));
+            self.scalar = Some(key_column);
         } else if let Some(quote) = quote_stays_open(field.value) {
             self.quote = Some(quote);
         }
@@ -148,15 +148,6 @@ impl Scanner {
 
 /// Returns whether a trimmed line carries no structural content.
 fn is_inert(trimmed: &str) -> bool { trimmed.is_empty() || trimmed.starts_with('#') }
-
-/// Returns whether a trimmed line opens a YAML sequence item.
-fn is_sequence_item(trimmed: &str) -> bool { trimmed.starts_with("- ") || trimmed == "-" }
-
-/// Returns the indent at which a block scalar's body must sit.
-fn block_scalar_indent(indent: usize, starts_step: bool) -> usize {
-    let step_offset = if starts_step { 2 } else { 0 };
-    indent + step_offset
-}
 
 /// Tracks quoting and backslash escapes while scanning one YAML scalar.
 #[derive(Default)]

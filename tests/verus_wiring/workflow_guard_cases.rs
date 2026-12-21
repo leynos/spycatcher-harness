@@ -93,6 +93,17 @@ fn the_validator_rejects_unsafe_make_options(#[case] line: &str) {
     proof_step("      - run: make verus\n        shell: echo {0}\n"),
     "never runs `make verus`"
 )]
+#[case::wide_step_shell(
+    proof_step("      -   run: make verus\n          shell: echo {0}\n"),
+    "never runs `make verus`"
+)]
+#[case::wide_step_block_scalar(
+    proof_step(
+        "      -   name: |\n            proof\n          run: make verus\n          shell: echo \
+         {0}\n"
+    ),
+    "never runs `make verus`"
+)]
 #[case::wide_workflow_defaults(
     proof_step("      - run: make verus\n").replace(
         "jobs:\n",
@@ -228,6 +239,14 @@ fn a_nested_job_env_if_field_is_accepted() {
     let workflow = proof_step("      - run: make verus\n")
         .replace("  verus:\n", "  verus:\n    env:\n      if: 'false'\n");
     assert_accepted(&workflow);
+}
+
+/// Direct keys align with the first key even after a block scalar.
+#[test]
+fn padded_step_with_executing_shell_is_accepted() {
+    assert_accepted(&proof_step(
+        "      -   name: |\n            proof\n          run: make verus\n          shell: bash\n",
+    ));
 }
 
 /// A valid explicit shell template forwarding the script is accepted.
