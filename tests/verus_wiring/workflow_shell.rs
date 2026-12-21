@@ -86,98 +86,34 @@ pub fn step_shell<'a>(fields: &[Field<'a>], inherited: ShellSetting<'a>) -> Shel
 /// another key or printed in a block body is ignored.
 pub fn defaults_shell<'a>(lines: &[&'a str], owner_indent: usize) -> Option<ShellSetting<'a>> {
     let mut scanner = Scanner::new();
-    let mut scan = DefaultsScan::new(owner_indent);
-    for raw in lines {
-        if let Some(line) = scanner.scan(raw) {
-            scan.feed(line);
+    let mut fields = lines.iter().filter_map(|raw| scanner.scan(raw));
+    let defaults = fields.find(|line| line.indent == owner_indent && named(*line, "defaults"))?;
+    let mut parent = defaults;
+    for key in ["run", "shell"] {
+        if !parent.field?.value.is_empty() {
+            return Some(ShellSetting::Unsupported);
         }
+        parent = child_field(&mut fields, parent.indent, key)?;
     }
-    scan.found
+    Some(ShellSetting::Explicit(parent.field?.value))
 }
 
-/// Tracks the `defaults: run: shell:` nesting under one owning mapping.
-struct DefaultsScan<'a> {
-    /// The indent of the mapping that owns the `defaults:` key.
-    owner_indent: usize,
-    /// Whether the current block is that mapping's `defaults:` mapping.
-    in_defaults: bool,
-    /// Whether the current block is that mapping's `defaults.run` mapping.
-    in_run: bool,
-    /// The `shell:` value found, if any.
-    found: Option<ShellSetting<'a>>,
+/// Find a direct child using the first structural line to establish indentation.
+/// An inline mapping cannot be inspected. A block without the key inherits
+/// the enclosing setting.
+fn child_field<'a>(
+    lines: &mut impl Iterator<Item = Scanned<'a>>,
+    parent_indent: usize,
+    key: &str,
+) -> Option<Scanned<'a>> {
+    let mut children = lines
+        .take_while(|line| line.indent > parent_indent)
+        .peekable();
+    let indent = children.peek()?.indent;
+    children.find(|line| line.indent == indent && named(*line, key))
 }
 
-impl<'a> DefaultsScan<'a> {
-    /// Starts a scan for `defaults:` fields at `owner_indent`.
-    fn new(owner_indent: usize) -> Self {
-        Self {
-            owner_indent,
-            in_defaults: false,
-            in_run: false,
-            found: None,
-        }
-    }
-
-    /// The indent of direct fields inside the owning mapping.
-    fn field_indent(&self) -> usize { self.owner_indent + 2 }
-
-    /// Advances by one structural workflow line.
-    fn feed(&mut self, line: Scanned<'a>) {
-        let Some(field) = line.field else {
-            return;
-        };
-        if self.is_owner_line(line) {
-            self.in_defaults = self.is_defaults_field(line) && self.open_mapping(field);
-            self.in_run = false;
-        } else if self.is_run_line(line) {
-            self.in_run = self.open_mapping(field);
-        } else if self.is_shell_line(line) {
-            self.found = Some(ShellSetting::Explicit(field.value));
-        } else if line.indent <= self.field_indent() {
-            self.in_run = false;
-        }
-    }
-
-    /// Returns whether `line` is a direct field of the owning mapping.
-    fn is_owner_line(&self, line: Scanned<'_>) -> bool {
-        line.indent <= self.owner_indent && !line.starts_step
-    }
-
-    /// Enter a block mapping or record that its inline value is opaque.
-    /// For example, `run: {shell: bash}` cannot be read as a nested block.
-    fn open_mapping(&mut self, field: Field<'_>) -> bool {
-        if field.value.is_empty() {
-            return true;
-        }
-        self.found = Some(ShellSetting::Unsupported);
-        false
-    }
-
-    /// Returns whether `line` is the owner's own `defaults:` key.
-    fn is_defaults_field(&self, line: Scanned<'_>) -> bool {
-        line.indent == self.owner_indent && is_key(line.field, "defaults")
-    }
-
-    /// Returns whether `line` is the `run:` key inside `defaults:`.
-    fn is_run_line(&self, line: Scanned<'_>) -> bool {
-        self.in_defaults && self.is_named_field_at(line, "run")
-    }
-
-    /// Returns whether `line` is a direct field of `defaults.run`.
-    fn is_named_field_at(&self, line: Scanned<'_>, key: &str) -> bool {
-        line.indent == self.field_indent() && is_key(line.field, key)
-    }
-
-    /// Returns whether `line` is the `shell:` key inside `defaults.run`.
-    fn is_shell_line(&self, line: Scanned<'_>) -> bool { self.in_run && self.is_shell_field(line) }
-
-    /// Returns whether `line` names `shell` two levels under `defaults.run`.
-    fn is_shell_field(&self, line: Scanned<'_>) -> bool {
-        line.indent == self.field_indent() + 2 && is_key(line.field, "shell")
-    }
-}
-
-/// Returns whether a scanned field has the given mapping key.
-fn is_key(candidate: Option<Field<'_>>, key: &str) -> bool {
-    candidate.is_some_and(|field| field.key == key)
+/// Match only mapping keys, excluding sequence items.
+fn named(line: Scanned<'_>, key: &str) -> bool {
+    !line.starts_step && line.field.is_some_and(|field| field.key == key)
 }

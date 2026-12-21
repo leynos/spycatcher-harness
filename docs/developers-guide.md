@@ -994,7 +994,8 @@ wiring between a merged change and an unrun proof. It parses the real
   end in a standalone `{0}` script argument. The guard accepts known options
   such as `bash -e -o pipefail {0}` and rejects unknown combinations. Inline
   mappings for `defaults` or `defaults.run` require an explicit shell at a more
-  specific scope because the reader only inspects block mappings.
+  specific scope because the reader only inspects block mappings. Within
+  `defaults`, the first child establishes each mapping's indentation.
 - Both the `pull_request` and `push` triggers list every watched path and no
   `!` filter after the last positive cover of that path excludes it or a
   subpath of it; a negation before a later positive cover is re-included. A

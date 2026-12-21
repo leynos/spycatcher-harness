@@ -93,6 +93,20 @@ fn the_validator_rejects_unsafe_make_options(#[case] line: &str) {
     proof_step("      - run: make verus\n        shell: echo {0}\n"),
     "never runs `make verus`"
 )]
+#[case::wide_workflow_defaults(
+    proof_step("      - run: make verus\n").replace(
+        "jobs:\n",
+        "defaults:\n    run:\n      shell: echo {0}\njobs:\n"
+    ),
+    "never runs `make verus`"
+)]
+#[case::wide_job_defaults(
+    proof_step("      - run: make verus\n").replace(
+        "  verus:\n",
+        "  verus:\n    defaults:\n       run:\n           shell: echo {0}\n"
+    ),
+    "never runs `make verus`"
+)]
 #[case::flow_job_defaults(
     proof_step("      - run: make verus\n").replace(
         "  verus:\n",
@@ -266,6 +280,7 @@ fn job_shell_overrides_flow_defaults() {
 #[rstest]
 #[case("  verus:\n    defaults:\n      run:\n        shell: echo {0}\n")]
 #[case("  verus:\n    defaults: {run: {shell: 'echo {0}'}}\n")]
+#[case("  verus:\n    defaults:\n       run:\n           shell: echo {0}\n")]
 fn a_step_shell_overrides_a_job_default(#[case] job: &str) {
     let workflow =
         proof_step("      - run: make verus\n        shell: bash\n").replace("  verus:\n", job);
