@@ -31,6 +31,14 @@ fn assert_accepted(makefile: &str) {
 }
 
 #[rstest]
+#[case::inactive_replacement(
+    format!("{GOOD_MAKEFILE}verus: ; @echo skipped\nifeq (0,1)\nverus:\n\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\nendif\n"),
+    "Make conditionals"
+)]
+#[case::conditional_command(
+    format!("{GOOD_MAKEFILE}ifdef OMIT\nPROVER_TOOLS = :\nendif\n"),
+    "Make conditionals"
+)]
 #[case::flags_mask_failure(
     GOOD_MAKEFILE.replace(
         "VERUS_FLAGS ?= --proof-file verus/smoke/main.rs\n",
@@ -195,6 +203,18 @@ fn without_all_target() -> String { GOOD_MAKEFILE.replace("all: check-fmt lint t
 fn accepted_makefile_variants_validate(#[case] makefile: String) { assert_accepted(&makefile); }
 
 #[rstest]
+#[case::recursive_silent_helper(
+    format!("{}lint:\n\t@$(MAKE) --no-print-directory helper\nhelper: verus\n", without_all_target()),
+    "depends on `verus`"
+)]
+#[case::recursive_helper_prerequisite(
+    format!("{}lint:\n\tmake helper\nhelper: verus\n", without_all_target()),
+    "depends on `verus`"
+)]
+#[case::recursive_helper_recipe(
+    format!("{}lint:\n\t$(MAKE) helper\nhelper:\n\tmake verus\n", without_all_target()),
+    "runs a Verus step"
+)]
 #[case::gate_recipe_expands_to_verus(
     format!(
         "{}PROOF_TARGET = verus\nlint:\n\t$(MAKE) $(PROOF_TARGET)\n",
@@ -226,5 +246,19 @@ fn a_non_verus_expanded_gate_recipe_is_accepted() {
     assert_eq!(
         problem, None,
         "a non-Verus expanded gate recipe was rejected: {problem:?}"
+    );
+}
+
+/// Traversal terminates when recursive calls form a cycle without a proof.
+#[test]
+fn recursive_helper_cycles_are_accepted() {
+    let makefile = format!(
+        "{}lint:\n\tmake helper\nhelper:\n\tmake lint\n",
+        without_all_target()
+    );
+    let problem = gate_problem(&Makefile::new(&makefile));
+    assert_eq!(
+        problem, None,
+        "a proof-free cycle was rejected: {problem:?}"
     );
 }

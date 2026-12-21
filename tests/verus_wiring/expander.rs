@@ -154,7 +154,9 @@ impl<'a> Expander<'a> {
             return Resolution::Unresolved;
         }
         let Some(binding) = self.variables.iter().find(|binding| binding.name == name) else {
-            return Resolution::Known(String::new());
+            // GNU Make supplies MAKE even without an explicit assignment.
+            let default = if name == "MAKE" { "make" } else { "" };
+            return Resolution::Known(default.to_owned());
         };
         if binding.flavour == Flavour::Simple {
             return binding

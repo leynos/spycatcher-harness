@@ -312,9 +312,9 @@ fn a_silent_make_option_is_accepted() {
     assert_accepted(&proof_step("      - run: make verus -s\n"));
 }
 
-/// A quoted literal hash in the CLI prefix is not a shell comment.
+/// A quoted hash before the CLI selects a different executable.
 #[test]
-fn a_quoted_hash_in_the_cli_prefix_is_accepted() {
+fn a_quoted_hash_cannot_select_the_prover() {
     let makefile = GOOD_MAKEFILE.replace(
         "PROVER_TOOLS ?= uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n",
         concat!(
@@ -322,9 +322,63 @@ fn a_quoted_hash_in_the_cli_prefix_is_accepted() {
             "\"\\#not-a-comment\" prover-tools\n",
         ),
     );
-    let problem = wiring_problem(&Wiring::new(&makefile, GOOD_WORKFLOW.to_owned()));
-    assert_eq!(
-        problem, None,
-        "a quoted literal hash was treated as a comment: {problem:?}"
+    let problem = wiring_problem(&Wiring::new(&makefile, GOOD_WORKFLOW.to_owned()))
+        .expect("the validator credited a different executable");
+    assert!(
+        problem.contains("never invokes the prover-tools CLI"),
+        "expected the CLI rejection in {problem:?}"
     );
+}
+
+/// Encoded control keys must not hide a disabled job or step.
+#[rstest]
+#[case(r#""i\u0066": false"#)]
+#[case(r#""continue-on-\u0065rror": true"#)]
+fn encoded_control_keys_are_rejected(#[case] control: &str) {
+    let step = proof_step(&format!("      - run: make verus\n        {control}\n"));
+    assert_rejected(&step, "never runs `make verus`");
+    let job = format!("{GOOD_WORKFLOW}\n    {control}\n");
+    assert_rejected(&job, "never runs `make verus`");
+}
+
+/// Literal quoted controls and encoded nested data remain valid.
+#[test]
+fn quoted_controls_and_nested_encoded_keys_are_accepted() {
+    assert_accepted(&proof_step(concat!(
+        "      - run: make verus\n",
+        "        'if': true\n",
+        "        \"continue-on-error\": false\n",
+        "        env:\n",
+        "          \"i\\u0066\": false\n",
+    )));
+}
+
+/// Complete quoted values must not swallow a later execution control.
+#[rstest]
+#[case("if: false")]
+#[case("continue-on-error: true")]
+fn controls_after_multiline_scalars_are_rejected(#[case] control: &str) {
+    let job = format!(
+        "{GOOD_WORKFLOW}\n    env:\n      NOTE: \"first\n        second\"\n    {control}\n"
+    );
+    assert_rejected(&job, "never runs `make verus`");
+    let step = proof_step(&format!(
+        concat!(
+            "      - run: make verus\n",
+            "        env:\n          NOTE: \"first\n            second\"\n",
+            "        {}\n"
+        ),
+        control
+    ));
+    assert_rejected(&step, "never runs `make verus`");
+}
+
+/// A complete quoted value does not disable a following executing step.
+#[test]
+fn multiline_step_data_preserves_the_following_control() {
+    assert_accepted(&proof_step(concat!(
+        "      - run: make verus\n",
+        "        env:\n          NOTE: \"first\n            second\"\n",
+        "        if: true\n",
+    )));
 }

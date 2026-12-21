@@ -33,6 +33,8 @@ pub enum RecipeLine {
 pub struct Makefile {
     /// The rules, in file order.
     rules: Vec<Rule>,
+    /// Whether an unmodelled Make conditional appears in the file.
+    conditional: bool,
     /// The final variable bindings, in first-definition order.
     variables: Vec<Binding>,
     /// Target-specific variable assignments, as `(target, variable)` pairs.
@@ -44,6 +46,8 @@ pub struct Makefile {
 struct MakefileScan {
     /// The rules, in file order.
     rules: Vec<Rule>,
+    /// Whether an unmodelled Make conditional appears in the file.
+    conditional: bool,
     /// The rule currently receiving recipe lines, if any.
     current: Option<usize>,
     /// The variable bindings in force.
@@ -56,6 +60,11 @@ impl MakefileScan {
     /// Feeds one logical Makefile line into the accumulated structure.
     fn feed(&mut self, line: &str) {
         let text_line = Text(line);
+        if !text_line.is_recipe() && is_conditional(line) {
+            self.conditional = true;
+            self.current = None;
+            return;
+        }
         if self.current.is_some() && text_line.is_recipe() {
             append_recipe(&mut self.rules, self.current, text_line);
             return;
@@ -93,6 +102,7 @@ impl MakefileScan {
     fn finish(self) -> Makefile {
         Makefile {
             rules: self.rules,
+            conditional: self.conditional,
             variables: self.variables,
             target_assignments: self.target_assignments,
         }
@@ -137,6 +147,21 @@ impl Makefile {
             scan.feed(&line);
         }
         scan.finish()
+    }
+
+    /// Reports conditional syntax whose active branch this reader cannot prove.
+    pub fn has_conditionals(&self) -> bool { self.conditional }
+
+    /// Returns local targets invoked by supported recursive Make commands.
+    /// For example, `make helper` follows the recipe of the local helper rule.
+    pub fn recursive_targets(&self, target: &str) -> Vec<String> {
+        let mut targets = Vec::new();
+        for line in self.expanded_recipe(target) {
+            if let RecipeLine::Known(text) = line {
+                targets.extend(crate::shell::Command::new(&text).local_targets());
+            }
+        }
+        targets
     }
 
     /// Returns the rule for a target, if the file has one.
@@ -339,4 +364,14 @@ fn replace_recipe(rule: &mut Rule, inline_recipe: Option<&str>) {
         }
         None => rule.replaces_recipe = true,
     }
+}
+
+/// Conditional directives are outside this reader's static execution model.
+fn is_conditional(line: &str) -> bool {
+    line.split_whitespace().next().is_some_and(|word| {
+        matches!(
+            word,
+            "ifeq" | "ifneq" | "ifdef" | "ifndef" | "else" | "endif"
+        )
+    })
 }

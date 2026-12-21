@@ -980,7 +980,12 @@ wiring between a merged change and an unrun proof. It parses the real
   variable — including variables the proof command references transitively and
   `private`, `override` or `export` modifiers — is rejected. The reader also
   rejects computed target-specific variable names and gate recipes whose Make
-  variables cannot be resolved.
+  variables cannot be resolved. The reader rejects conditional Makefiles
+  because it cannot determine which branch supplies the proof. Gate checks
+  follow both prerequisites and supported local recursive Make commands. The
+  command reader accepts the optional `--python` selector before `--from` and
+  requires the next positional word after the pinned source to be
+  `prover-tools`.
 - The workflow's proof step runs `make verus` as a one-line step command, and
   the prover is installed through the pinned `install-prover-tools` action at a
   commit revision. A multi-line `run: |` script is treated as data, because
@@ -996,7 +1001,11 @@ wiring between a merged change and an unrun proof. It parses the real
   mappings for `defaults` or `defaults.run` require an explicit shell at a more
   specific scope because the reader only inspects block mappings. Within
   `defaults`, the first child establishes each mapping's indentation. Step
-  fields align with the first key after the sequence marker.
+  fields align with the first key after the sequence marker. Job and step
+  buffers keep complete scalar bodies so that later controls remain visible.
+  The reader rejects escapes in double-quoted direct job and step keys and path
+  filters. It applies the supported Make option list to `MAKEFLAGS` and
+  `MFLAGS` as well as command arguments.
 - Both the `pull_request` and `push` triggers list every watched path and no
   `!` filter after the last positive cover of that path excludes it or a
   subpath of it; a negation before a later positive cover is re-included. A

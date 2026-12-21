@@ -25,7 +25,14 @@ impl<'a> Field<'a> {
             return None;
         }
         let (raw_key, raw_value) = split_mapping(content)?;
-        let key = unquote(raw_key.trim());
+        let quoted_key = raw_key.trim();
+        // Escapes can spell execution controls, so keep unsupported encodings
+        // visible to the owning job or step instead of treating them as data.
+        let key = if has_yaml_escape(quoted_key) {
+            quoted_key
+        } else {
+            unquote(quoted_key)
+        };
         if key.is_empty() {
             return None;
         }
@@ -40,15 +47,24 @@ impl<'a> Field<'a> {
     /// A condition that is not exactly true, or a `continue-on-error` that is
     /// not exactly false, means the proof may not run or its failure is hidden.
     pub fn stops_execution(self) -> bool {
+        if has_yaml_escape(self.key) {
+            return true;
+        }
         match self.key {
-            "if" => !is_true(self.value),
-            "continue-on-error" => !is_false(self.value),
+            "if" => !matches!(unquote(self.value), "true" | "${{ true }}"),
+            "continue-on-error" => !matches!(unquote(self.value), "false" | "${{ false }}"),
             _ => false,
         }
     }
 
     /// Returns whether the value opens a YAML block scalar.
     pub fn opens_block_scalar(self) -> bool { matches!(self.value.chars().next(), Some('|' | '>')) }
+}
+
+/// A double-quoted YAML scalar with escapes needs decoding before inspection.
+/// For example, `"i\u0066"` can name the `if` control.
+pub(super) fn has_yaml_escape(value: &str) -> bool {
+    value.trim().starts_with('"') && value.contains('\\')
 }
 
 /// One structural line returned by [`Scanner`].
@@ -261,12 +277,6 @@ pub fn unquote(text: &str) -> &str {
     }
     trimmed
 }
-
-/// Returns whether a condition value is exactly true.
-fn is_true(value: &str) -> bool { matches!(unquote(value), "true" | "${{ true }}") }
-
-/// Returns whether a `continue-on-error` value is exactly false.
-fn is_false(value: &str) -> bool { matches!(unquote(value), "false" | "${{ false }}") }
 
 /// Returns the quote still open if `value` starts a quoted multi-line scalar.
 fn quote_stays_open(raw: &str) -> Option<char> {

@@ -123,11 +123,12 @@ impl Word<'_> {
         self.suppresses_execution() || self.ignores_failures() || self.asks_for_help_or_version()
     }
 
-    /// Returns whether a shell `MAKEFLAGS=` assignment masks the proof.
+    /// Returns whether a shell Make-flag assignment contains unsupported flags.
     ///
     /// `MAKEFLAGS=-n make verus` switches Make into dry-run mode before it reads
     /// its arguments, and `MAKEFLAGS=-i` ignores a failed proof just as a
-    /// command-line option does, so every token is inspected.
+    /// command-line option does. Unmodelled flags such as `--eval` may also
+    /// change execution, so only options in the safe allowlist are accepted.
     fn sets_unsafe_flags(self) -> bool {
         let Some((name, value)) = self.0.split_once('=') else {
             return false;
@@ -145,7 +146,7 @@ impl Word<'_> {
                 } else {
                     format!("-{cleaned}")
                 };
-                Word(&option).is_unsafe_option()
+                !Word(&option).preserves_execution()
             })
     }
 
@@ -188,6 +189,23 @@ impl<'a> Command<'a> {
             .collect()
     }
 
+    /// Collect possible local goals from a gate command such as `make -s helper`.
+    /// Unlike proof evidence, traversal includes goals even if errors are ignored.
+    pub fn local_targets(self) -> Vec<String> {
+        let words = self.words();
+        let mut command = words.into_iter().skip_while(|word| word.is_assignment());
+        let Some(program) = command.next() else {
+            return Vec::new();
+        };
+        if program.0.trim_start_matches(['+', '-', '@']) != "make" {
+            return Vec::new();
+        }
+        command
+            .filter(|word| !word.is_prefix())
+            .map(|word| word.0.to_owned())
+            .collect()
+    }
+
     /// Returns whether the command invokes `make` on `target` as its own act.
     ///
     /// The words are compared, so `echo make verus` prints the call without
@@ -227,5 +245,36 @@ impl<'a> Command<'a> {
             && words
                 .get(at.saturating_add(1))
                 .is_some_and(|next| next.0 == target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Regressions for shell assignments that control Make's command-line flags.
+
+    use rstest::rstest;
+
+    use super::Command;
+
+    #[rstest]
+    #[case::makeflags("MAKEFLAGS=--eval=.IGNORE:")]
+    #[case::mflags("MFLAGS=--eval=.IGNORE:")]
+    fn rejects_unmodelled_make_flag_assignments(#[case] assignment: &str) {
+        let command = format!("{assignment} make verus");
+        assert!(
+            !Command::new(&command).invokes_make("verus"),
+            "expected unsupported Make flag assignment {assignment:?} to be rejected"
+        );
+    }
+
+    #[rstest]
+    #[case::makeflags_silent("MAKEFLAGS=-s make verus")]
+    #[case::mflags_silent("MFLAGS=--silent make verus")]
+    #[case::plain_make("make verus")]
+    fn accepts_supported_make_flag_assignments(#[case] command: &str) {
+        assert!(
+            Command::new(command).invokes_make("verus"),
+            "expected supported Make command {command:?} to be accepted"
+        );
     }
 }

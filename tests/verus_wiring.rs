@@ -175,6 +175,14 @@ fn trigger_covers(trigger: Trigger, wiring: &Wiring) -> Verdict {
     if entries.is_empty() {
         return Err(format!("the `{name}` trigger has no `paths:` filters"));
     }
+    if entries
+        .iter()
+        .any(|entry| workflow_yaml::has_yaml_escape(entry))
+    {
+        return Err(format!(
+            "`{name}` path filters contain unsupported YAML escapes"
+        ));
+    }
     let patterns: Vec<Pattern<'_>> = entries.into_iter().map(Pattern::new).collect();
     if let Some(missing) = WATCHED_PATHS.into_iter().find(|listed| {
         let wanted = Pattern::new(listed);
@@ -221,6 +229,9 @@ const CHECKS: [fn(&Wiring) -> Verdict; 8] = [
 /// fixture that fails it is a fixture the real check would fail.
 #[must_use]
 pub fn wiring_problem(wiring: &Wiring) -> Option<String> {
+    if wiring.makefile.has_conditionals() {
+        return Some("Make conditionals cannot establish proof execution".to_owned());
+    }
     CHECKS.into_iter().find_map(|check| check(wiring).err())
 }
 
@@ -232,6 +243,9 @@ pub fn wiring_problem(wiring: &Wiring) -> Option<String> {
 /// states that policy; this reads it from the Makefile it describes.
 #[must_use]
 pub fn gate_problem(makefile: &Makefile) -> Option<String> {
+    if makefile.has_conditionals() {
+        return Some("Make conditionals cannot establish gate separation".to_owned());
+    }
     let proof_targets = ["verus", "install-verus"];
     for gate in ["all", "lint", "test"] {
         let reached = reachable_targets(makefile, gate);
@@ -249,7 +263,7 @@ pub fn gate_problem(makefile: &Makefile) -> Option<String> {
     None
 }
 
-/// Returns `gate` and every target reachable from it through prerequisites.
+/// Returns targets reached through prerequisites and local recursive Make calls.
 ///
 /// A gate reaches the proof through a helper target just as surely as directly,
 /// so the whole prerequisite chain is followed rather than only the gate's own
@@ -259,9 +273,20 @@ fn reachable_targets(makefile: &Makefile, gate: &str) -> Vec<String> {
     let mut next = 0;
     while let Some(target) = reached.get(next).cloned() {
         next += 1;
-        for word in makefile.prerequisites(&target) {
-            if !reached.iter().any(|known| known == word) {
-                reached.push(word.to_owned());
+        for word in makefile
+            .prerequisites(&target)
+            .into_iter()
+            .map(str::to_owned)
+            // Direct proof calls have their own recipe diagnostic.
+            .chain(
+                makefile
+                    .recursive_targets(&target)
+                    .into_iter()
+                    .filter(|name| !name.contains("verus")),
+            )
+        {
+            if !reached.contains(&word) {
+                reached.push(word);
             }
         }
     }

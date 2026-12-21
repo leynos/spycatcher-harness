@@ -20,7 +20,7 @@ use crate::{
 /// The job is buffered because GitHub accepts a job's `if:` after its `steps:`,
 /// where a streaming reader would already have credited every step.
 struct Job<'a> {
-    /// Every structural line of the job body, raw and in order.
+    /// Every line of the job body, including complete scalar values.
     lines: Vec<&'a str>,
 }
 
@@ -85,6 +85,8 @@ impl<'a> Job<'a> {
         for raw in &self.lines {
             if let Some(line) = scanner.scan(raw) {
                 scan.feed(line, raw);
+            } else {
+                hold(&mut scan.current, Text(raw));
             }
         }
         scan.finish()
@@ -166,6 +168,8 @@ fn jobs(text: &str) -> Vec<Job<'_>> {
     for raw in text.lines() {
         if let Some(line) = scanner.scan(raw) {
             scan.feed(line, raw);
+        } else {
+            scan.push_line(raw);
         }
     }
     scan.finish()

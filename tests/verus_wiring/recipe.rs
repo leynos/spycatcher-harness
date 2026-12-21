@@ -54,7 +54,7 @@ pub fn invokes_prover_tools(command: &str) -> bool {
     if words.iter().any(|word| word.has_separator()) {
         return false;
     }
-    tool_arguments(&words).is_some_and(|rest| runs_cli(rest) && pinned_source_is_used(rest))
+    tool_arguments(&words).is_some_and(runs_cli)
 }
 
 /// Returns whether a recipe line runs the prover rather than printing it.
@@ -207,11 +207,17 @@ fn tool_arguments<'a>(words: &'a [Word<'a>]) -> Option<&'a [Word<'a>]> {
     starts_the_cli.then_some(rest)
 }
 
-/// Returns whether the arguments end in `prover-tools` without asking for help.
+/// Match the supported uv options before the executable. An extra positional
+/// word selects a different tool even when the last word is `prover-tools`.
 fn runs_cli(args: &[Word<'_>]) -> bool {
-    let is_cli = args.last().is_some_and(|last| last.0 == "prover-tools");
-    let asks_for_help = args.iter().any(|word| word.0 == "--help" || word.0 == "-h");
-    is_cli && !asks_for_help
+    let options = match args {
+        [Word("--python"), version, rest @ ..] if !version.0.starts_with('-') => rest,
+        _ => args,
+    };
+    matches!(
+        options,
+        [Word("--from"), source, Word("prover-tools")] if source.is_pinned_source()
+    )
 }
 
 /// Returns the words after leading assignments and Make variable prefixes.
@@ -222,13 +228,6 @@ fn runs_cli(args: &[Word<'_>]) -> bool {
 fn strip_prefixes<'a>(words: &'a [Word<'a>]) -> &'a [Word<'a>] {
     let count = words.iter().take_while(|word| word.is_prefix()).count();
     words.get(count..).unwrap_or_default()
-}
-
-/// Returns whether `--from` names the pinned prover-tools source.
-fn pinned_source_is_used(words: &[Word<'_>]) -> bool {
-    words.windows(2).any(
-        |pair| matches!(pair, [flag, source] if flag.0 == "--from" && source.is_pinned_source()),
-    )
 }
 
 /// One whitespace-delimited word of a command.

@@ -57,6 +57,16 @@ fn with_negative(anchor: &str, entry: &str) -> String {
     ),
     "`push` path filters omit 'Makefile'"
 )]
+#[case::escaped_pull_request_negation(
+    GOOD_MAKEFILE.to_owned(),
+    with_negative("  push:", r#""\x21tools/**""#),
+    "`pull_request` path filters contain unsupported YAML escapes"
+)]
+#[case::escaped_push_negation(
+    GOOD_MAKEFILE.to_owned(),
+    with_negative("  workflow_dispatch:", r#""\u0021tools/**""#),
+    "`push` path filters contain unsupported YAML escapes"
+)]
 #[case::negative_filter_excludes_the_proof(
     // Every positive entry is present, but the later exclusion overrides them.
     GOOD_MAKEFILE.to_owned(),
