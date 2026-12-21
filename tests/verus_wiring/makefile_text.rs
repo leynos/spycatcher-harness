@@ -55,8 +55,8 @@ pub enum Line {
     TargetAssignment {
         /// The target the assignment applies to.
         target: String,
-        /// The variable assignment.
-        assignment: Assignment,
+        /// The variable name, possibly computed.
+        name: String,
     },
     /// Anything else: a directive or unparseable text.
     Other,
@@ -94,8 +94,8 @@ impl<'a> Text<'a> {
         // A target-specific assignment writes `target: NAME op value`; it is
         // not a prerequisite list. It is recognized before splitting an inline
         // recipe, because the value may itself contain `;` or `=`.
-        if let Some(assignment) = Text(&body).assignment() {
-            return Line::TargetAssignment { target, assignment };
+        if let Some(name) = Text(&body).target_assignment_name() {
+            return Line::TargetAssignment { target, name };
         }
         let (prerequisites, inline_recipe) = match body.split_once(';') {
             Some((before, after)) => (before, Some(after.trim().to_owned())),
@@ -106,6 +106,16 @@ impl<'a> Text<'a> {
             prerequisites: words(prerequisites),
             inline_recipe,
         }
+    }
+
+    /// Keep computed names such as `$(PROOF_NAME)` for conservative rejection.
+    /// An equals sign in an inline recipe belongs to the command instead.
+    fn target_assignment_name(self) -> Option<String> {
+        if let Some(assignment) = self.assignment() {
+            return Some(assignment.name);
+        }
+        let (name, _) = self.0.split_once('=')?;
+        (name.contains('$') && !name.contains(';')).then(|| name.trim().to_owned())
     }
 
     /// Removes leading whitespace and GNU Make's `override`, `export` and

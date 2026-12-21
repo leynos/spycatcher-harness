@@ -72,11 +72,9 @@ fn assert_accepted(makefile: &str) {
     ),
     "never invokes the prover-tools CLI"
 )]
-#[case::ordinary_append_ignored_by_override_append(
-    format!(
-        "{GOOD_MAKEFILE}PROVER_TOOLS = :\noverride PROVER_TOOLS += :\nPROVER_TOOLS += uv tool run --from \"$(PROVER_TOOLS_SOURCE)\" prover-tools\n"
-    ),
-    "never invokes the prover-tools CLI"
+#[case::computed_target_variable(
+    format!("{GOOD_MAKEFILE}PROOF_NAME = PROVER_TOOLS\nverus: $(PROOF_NAME) = :\n"),
+    "target-specific assignment overrides a proof variable"
 )]
 #[case::target_specific_proof_override(
     format!("{GOOD_MAKEFILE}\nverus: PROVER_TOOLS = :\n"),
@@ -141,6 +139,15 @@ fn the_validator_rejects_makefile_bypasses(#[case] makefile: String, #[case] pro
 fn without_all_target() -> String { GOOD_MAKEFILE.replace("all: check-fmt lint test\n", "") }
 
 #[rstest]
+#[case::ordinary_append_ignored_by_override_append(format!(
+    "{GOOD_MAKEFILE}{}",
+    concat!(
+        "PROVER_TOOLS = uv tool run --from \"$(PROVER_TOOLS_SOURCE)\"\n",
+        "override PROVER_TOOLS += prover-tools\n",
+        "PROVER_TOOLS += --help\n",
+    )
+))]
+#[case::computed_prerequisite(format!("{GOOD_MAKEFILE}verus: $(EXTRA_DEPS)\n"))]
 #[case::blank_line_redefinition(format!("{GOOD_MAKEFILE}\nverus:\n\n"))]
 #[case::inline_proof_recipe(format!(
     "{GOOD_MAKEFILE}\nverus: ; @$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n"

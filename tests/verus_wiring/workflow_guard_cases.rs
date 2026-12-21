@@ -93,6 +93,18 @@ fn the_validator_rejects_unsafe_make_options(#[case] line: &str) {
     proof_step("      - run: make verus\n        shell: echo {0}\n"),
     "never runs `make verus`"
 )]
+#[case::step_shell_noexec(
+    proof_step("      - run: make verus\n        shell: bash -o noexec {0}\n"),
+    "never runs `make verus`"
+)]
+#[case::step_shell_version(
+    proof_step("      - run: make verus\n        shell: bash --version {0}\n"),
+    "never runs `make verus`"
+)]
+#[case::step_shell_stdin(
+    proof_step("      - run: make verus\n        shell: bash -s {0}\n"),
+    "never runs `make verus`"
+)]
 #[case::step_shell_syntax_check_only(
     proof_step("      - run: make verus\n        shell: bash -n {0}\n"),
     "never runs `make verus`"
@@ -195,6 +207,14 @@ fn a_nested_job_env_if_field_is_accepted() {
 fn a_valid_explicit_shell_is_accepted() {
     assert_accepted(&proof_step(
         "      - run: make verus\n        shell: bash --noprofile --norc {0}\n",
+    ));
+}
+
+/// Bash can stop on failure and propagate a failed pipeline.
+#[test]
+fn bash_with_pipefail_is_accepted() {
+    assert_accepted(&proof_step(
+        "      - run: make verus\n        shell: bash -e -o pipefail {0}\n",
     ));
 }
 

@@ -68,8 +68,8 @@ impl MakefileScan {
         match text_line.classify() {
             Line::Blank => {}
             Line::Other => self.current = None,
-            Line::TargetAssignment { target, assignment } => {
-                self.target_assignments.push((target, assignment.name));
+            Line::TargetAssignment { target, name } => {
+                self.target_assignments.push((target, name));
                 self.current = None;
             }
             Line::Rule {
@@ -181,8 +181,7 @@ impl Makefile {
         self.target_assignments
             .iter()
             .find_map(|(target, variable)| {
-                proof_variables
-                    .contains(variable)
+                (variable.contains('$') || proof_variables.contains(variable))
                     .then(|| format!("`{target}` assigns `{variable}`"))
             })
     }

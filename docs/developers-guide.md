@@ -978,8 +978,9 @@ wiring between a merged change and an unrun proof. It parses the real
   earlier recipe, an `override` assignment (including an append) outranks later
   ordinary ones, and a target-specific assignment that overrides a proof
   variable — including variables the proof command references transitively and
-  `private`, `override` or `export` modifiers — is rejected. A gate recipe
-  whose Make variables cannot be resolved is also rejected.
+  `private`, `override` or `export` modifiers — is rejected. The reader also
+  rejects computed target-specific variable names and gate recipes whose Make
+  variables cannot be resolved.
 - The workflow's proof step runs `make verus` as a one-line step command, and
   the prover is installed through the pinned `install-prover-tools` action at a
   commit revision. A multi-line `run: |` script is treated as data, because
@@ -989,7 +990,9 @@ wiring between a merged change and an unrun proof. It parses the real
   `continue-on-error:` controls are read only from direct mapping fields; jobs
   are read only from the top-level `jobs:` mapping; and a `run:` command counts
   only when the effective shell, resolved step over job over workflow
-  `defaults.run.shell`, actually executes the script.
+  `defaults.run.shell`, actually executes the script. Explicit templates must
+  end in a standalone `{0}` script argument. The guard accepts known options
+  such as `bash -e -o pipefail {0}` and rejects unknown combinations.
 - Both the `pull_request` and `push` triggers list every watched path and no
   `!` filter after the last positive cover of that path excludes it or a
   subpath of it; a negation before a later positive cover is re-included. A
