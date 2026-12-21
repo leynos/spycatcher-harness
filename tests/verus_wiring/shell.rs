@@ -191,19 +191,16 @@ impl<'a> Command<'a> {
 
     /// Collect possible local goals from a gate command such as `make -s helper`.
     /// Unlike proof evidence, traversal includes goals even if errors are ignored.
-    pub fn local_targets(self) -> Vec<String> {
-        let words = self.words();
-        let mut command = words.into_iter().skip_while(|word| word.is_assignment());
-        let Some(program) = command.next() else {
-            return Vec::new();
-        };
-        if program.0.trim_start_matches(['+', '-', '@']) != "make" {
-            return Vec::new();
+    /// Unbalanced quotes leave the goal list unknown and invalidate the gate.
+    pub fn local_targets(self) -> Option<Vec<String>> {
+        let words = shlex::split(self.0.trim_start_matches(['+', '-', '@']))?;
+        let mut command = words
+            .into_iter()
+            .skip_while(|word| Word(word).is_assignment());
+        if command.next().as_deref() != Some("make") {
+            return Some(Vec::new());
         }
-        command
-            .filter(|word| !word.is_prefix())
-            .map(|word| word.0.to_owned())
-            .collect()
+        Some(command.filter(|word| !Word(word).is_prefix()).collect())
     }
 
     /// Returns whether the command invokes `make` on `target` as its own act.

@@ -983,9 +983,11 @@ wiring between a merged change and an unrun proof. It parses the real
   variables cannot be resolved. The reader rejects conditional Makefiles
   because it cannot determine which branch supplies the proof. Gate checks
   follow both prerequisites and supported local recursive Make commands. The
-  command reader accepts the optional `--python` selector before `--from` and
-  requires the next positional word after the pinned source to be
-  `prover-tools`.
+  test-only `shlex` dependency splits expanded gate recipes so that quoted and
+  escaped goals resolve to their local rules. Unbalanced quotes invalidate the
+  check. The reader does not evaluate shell substitutions. The command reader
+  accepts the optional `--python` selector before `--from` and requires the
+  next positional word after the pinned source to be `prover-tools`.
 - The workflow's proof step runs `make verus` as a one-line step command, and
   the prover is installed through the pinned `install-prover-tools` action at a
   commit revision. A multi-line `run: |` script is treated as data, because

@@ -248,7 +248,11 @@ pub fn gate_problem(makefile: &Makefile) -> Option<String> {
     }
     let proof_targets = ["verus", "install-verus"];
     for gate in ["all", "lint", "test"] {
-        let reached = reachable_targets(makefile, gate);
+        let Some(reached) = reachable_targets(makefile, gate) else {
+            return Some(format!(
+                "`{gate}` reaches a recipe with invalid shell quoting"
+            ));
+        };
         if let Some(word) = reached
             .iter()
             .skip(1)
@@ -268,7 +272,7 @@ pub fn gate_problem(makefile: &Makefile) -> Option<String> {
 /// A gate reaches the proof through a helper target just as surely as directly,
 /// so the whole prerequisite chain is followed rather than only the gate's own
 /// prerequisites. The gate itself comes first.
-fn reachable_targets(makefile: &Makefile, gate: &str) -> Vec<String> {
+fn reachable_targets(makefile: &Makefile, gate: &str) -> Option<Vec<String>> {
     let mut reached = vec![gate.to_owned()];
     let mut next = 0;
     while let Some(target) = reached.get(next).cloned() {
@@ -280,7 +284,7 @@ fn reachable_targets(makefile: &Makefile, gate: &str) -> Vec<String> {
             // Direct proof calls have their own recipe diagnostic.
             .chain(
                 makefile
-                    .recursive_targets(&target)
+                    .recursive_targets(&target)?
                     .into_iter()
                     .filter(|name| !name.contains("verus")),
             )
@@ -290,7 +294,7 @@ fn reachable_targets(makefile: &Makefile, gate: &str) -> Vec<String> {
             }
         }
     }
-    reached
+    Some(reached)
 }
 
 /// Returns why a gate or a prerequisite of it runs a Verus step, if it does.

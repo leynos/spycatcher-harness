@@ -154,14 +154,14 @@ impl Makefile {
 
     /// Returns local targets invoked by supported recursive Make commands.
     /// For example, `make helper` follows the recipe of the local helper rule.
-    pub fn recursive_targets(&self, target: &str) -> Vec<String> {
+    pub fn recursive_targets(&self, target: &str) -> Option<Vec<String>> {
         let mut targets = Vec::new();
         for line in self.expanded_recipe(target) {
             if let RecipeLine::Known(text) = line {
-                targets.extend(crate::shell::Command::new(&text).local_targets());
+                targets.extend(crate::shell::Command::new(&text).local_targets()?);
             }
         }
-        targets
+        Some(targets)
     }
 
     /// Returns the rule for a target, if the file has one.

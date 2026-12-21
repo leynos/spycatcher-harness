@@ -213,6 +213,22 @@ fn without_all_target() -> String { GOOD_MAKEFILE.replace("all: check-fmt lint t
 fn accepted_makefile_variants_validate(#[case] makefile: String) { assert_accepted(&makefile); }
 
 #[rstest]
+#[case::recursive_quoted_helper(
+    format!("{}lint:\n\t@$(MAKE) \"helper\"\nhelper: verus\n", without_all_target()),
+    "depends on `verus`"
+)]
+#[case::recursive_mixed_quotes(
+    format!("{}lint:\n\tmake 'hel'per\nhelper: verus\n", without_all_target()),
+    "depends on `verus`"
+)]
+#[case::recursive_escaped_helper(
+    format!("{}lint:\n\tmake hel\\per\nhelper: verus\n", without_all_target()),
+    "depends on `verus`"
+)]
+#[case::recursive_unclosed_quote(
+    format!("{}lint:\n\tmake 'helper\n", without_all_target()),
+    "invalid shell quoting"
+)]
 #[case::recursive_silent_helper(
     format!("{}lint:\n\t@$(MAKE) --no-print-directory helper\nhelper: verus\n", without_all_target()),
     "depends on `verus`"
