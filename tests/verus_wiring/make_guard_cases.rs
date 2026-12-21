@@ -35,6 +35,16 @@ fn assert_accepted(makefile: &str) {
     format!("{GOOD_MAKEFILE}verus: ; @echo skipped\nifeq (0,1)\nverus:\n\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\nendif\n"),
     "Make conditionals"
 )]
+#[case::tabbed_conditional_outside_recipe(
+    format!(
+        "{GOOD_MAKEFILE}{}",
+        concat!(
+            "verus: ; @echo skipped\nCONDITIONAL_TEST := 1\n\tifeq (0,1)\n",
+            "verus:\n\t@$(PROVER_TOOLS) verus run $(VERUS_FLAGS)\n\tendif\n",
+        )
+    ),
+    "Make conditionals"
+)]
 #[case::conditional_command(
     format!("{GOOD_MAKEFILE}ifdef OMIT\nPROVER_TOOLS = :\nendif\n"),
     "Make conditionals"

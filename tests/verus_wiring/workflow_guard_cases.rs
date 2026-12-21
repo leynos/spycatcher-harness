@@ -334,10 +334,16 @@ fn a_quoted_hash_cannot_select_the_prover() {
 #[rstest]
 #[case(r#""i\u0066": false"#)]
 #[case(r#""continue-on-\u0065rror": true"#)]
+#[case("? \"i\\u0066\"\n: false")]
+#[case("? \"continue-on-\\u0065rror\"\n: true")]
 fn encoded_control_keys_are_rejected(#[case] control: &str) {
-    let step = proof_step(&format!("      - run: make verus\n        {control}\n"));
+    let step_control = control.replace('\n', "\n        ");
+    let job_control = control.replace('\n', "\n    ");
+    let step = proof_step(&format!(
+        "      - run: make verus\n        {step_control}\n"
+    ));
     assert_rejected(&step, "never runs `make verus`");
-    let job = format!("{GOOD_WORKFLOW}\n    {control}\n");
+    let job = format!("{GOOD_WORKFLOW}\n    {job_control}\n");
     assert_rejected(&job, "never runs `make verus`");
 }
 

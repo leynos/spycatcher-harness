@@ -24,6 +24,14 @@ impl<'a> Field<'a> {
         if content.is_empty() || content.starts_with('#') {
             return None;
         }
+        // An explicit key can span several lines. Its value cannot establish
+        // execution, but its owner must still see the unsupported key.
+        if content.split_whitespace().next() == Some("?") {
+            return Some(Self {
+                key: "?",
+                value: "",
+            });
+        }
         let (raw_key, raw_value) = split_mapping(content)?;
         let quoted_key = raw_key.trim();
         // Escapes can spell execution controls, so keep unsupported encodings
@@ -47,7 +55,7 @@ impl<'a> Field<'a> {
     /// A condition that is not exactly true, or a `continue-on-error` that is
     /// not exactly false, means the proof may not run or its failure is hidden.
     pub fn stops_execution(self) -> bool {
-        if has_yaml_escape(self.key) {
+        if self.key == "?" || has_yaml_escape(self.key) {
             return true;
         }
         match self.key {

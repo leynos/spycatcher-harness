@@ -1003,9 +1003,10 @@ wiring between a merged change and an unrun proof. It parses the real
   `defaults`, the first child establishes each mapping's indentation. Step
   fields align with the first key after the sequence marker. Job and step
   buffers keep complete scalar bodies so that later controls remain visible.
-  The reader rejects escapes in double-quoted direct job and step keys and path
-  filters. It applies the supported Make option list to `MAKEFLAGS` and
-  `MFLAGS` as well as command arguments.
+  The reader rejects explicit YAML keys at direct job and step scope, and
+  escapes in double-quoted direct keys and path filters. It applies the
+  supported Make option list to `MAKEFLAGS` and `MFLAGS` as well as command
+  arguments.
 - Both the `pull_request` and `push` triggers list every watched path and no
   `!` filter after the last positive cover of that path excludes it or a
   subpath of it; a negation before a later positive cover is re-included. A

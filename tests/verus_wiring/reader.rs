@@ -60,13 +60,13 @@ impl MakefileScan {
     /// Feeds one logical Makefile line into the accumulated structure.
     fn feed(&mut self, line: &str) {
         let text_line = Text(line);
-        if !text_line.is_recipe() && is_conditional(line) {
-            self.conditional = true;
-            self.current = None;
-            return;
-        }
         if self.current.is_some() && text_line.is_recipe() {
             append_recipe(&mut self.rules, self.current, text_line);
+            return;
+        }
+        if is_conditional(line) {
+            self.conditional = true;
+            self.current = None;
             return;
         }
         if let Some(assignment) = text_line.assignment() {
