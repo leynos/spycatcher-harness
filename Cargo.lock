@@ -2200,9 +2200,9 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c87745ca9ec914452bb1aabc8f3bf259fbcef9a16e11c36fc331dadac06ad085"
+checksum = "19a5f29f85ea3ea68e670159f5ace6fded95ccb659801acd687eade7310e52a7"
 dependencies = [
  "ctor",
  "derive_more",
@@ -2226,9 +2226,9 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd-harness"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ef06c10321ddaeef30b5eec9c1e1109fd5f742e22a16042881418843c42e8ef"
+checksum = "fce9a552341b645326075efea2aa8935a6ee269b8b2dc6822509468da8d4e55c"
 dependencies = [
  "cargo_metadata",
  "thiserror 2.0.21",
@@ -2237,9 +2237,9 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd-macros"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cef71ad9c16c4bd02588a0ceb4a430b06e5b4e88ba492a82929f5dd0e20de6f"
+checksum = "0b8df84d2121ccbcdb4ef572f452d6a96c4d0a1e7ebb214f2106d08090261f4f"
 dependencies = [
  "camino",
  "cap-std 4.0.3",
@@ -2263,9 +2263,9 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd-patterns"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b48c602114cc336e5b6aab57f55be42fe83aeddf68f8d06649b04fa3a8e8aac"
+checksum = "ae9549875ebe7bddeef9288ee338316186d2923d39747ddff1019f2dac5ee3de"
 dependencies = [
  "gherkin",
  "regex",
@@ -2274,9 +2274,9 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd-policy"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a763e4ca8dea3871aef38f58ef0a6fa9b8a47dd06e34f1503aa32467db87d70"
+checksum = "bf2fc54197024a43b07735462718e54e4fb402eb8c98c5e9e0055cf21c8b0dd2"
 
 [[package]]
 name = "rstest_macros"
