@@ -1,0 +1,52 @@
+---
+name: Mutation testing
+
+# Thin caller of the shared mutation-testing reusable workflow; caller guide:
+# leynos/shared-actions docs/mutation-cargo-workflow.md. Scheduled runs mutate
+# only what changed in the last day; a manual run mutates everything. The
+# results are informational and gate nothing.
+'on':
+  schedule:
+    - cron: "19 4 * * *"  # Daily, 04:19 UTC
+  workflow_dispatch:
+
+# Default the token to no scopes; each job opts in explicitly.
+permissions: {}
+
+# Runs queue per ref rather than cancelling one another.
+concurrency:
+  group: mutation-testing-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mutation:
+    permissions:
+      contents: read
+      id-token: write  # OIDC workflow-source resolution
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@e4193921e37f79a246609f55f0c8eff17a81c23f
+    with:
+      paths: "src/"
+      extra-args: "--all-features"
+      install-mold: "true"
+      shard-count: 4
+
+  # Raise an issue when a scheduled run fails, and comment on it while it stays
+  # open. Only failed runs join the concurrency group, so that a passing run
+  # cannot displace the only report.
+  report-failure:
+    needs: [mutation]
+    if: >-
+      ${{ always() && github.event_name == 'schedule'
+      && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: report-failure-mutation-testing
+      cancel-in-progress: false
+    steps:
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@e4193921e37f79a246609f55f0c8eff17a81c23f
+        with:
+          lane: mutation-testing
+          needs: ${{ toJSON(needs) }}
