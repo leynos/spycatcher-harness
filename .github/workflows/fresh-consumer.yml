@@ -1,0 +1,65 @@
+# Build the published crate the way a new resolver-2 workspace would, at its
+# declared rust-version. The locked builds in CI cannot show this, because a
+# consumer does not inherit this repository's lockfile. What is built is
+# declared in `[package.metadata.df12.consumer]` in Cargo.toml.
+name: Fresh consumer
+
+'on':
+  # A documentation-only pull request cannot change what a consumer builds, so
+  # it starts no run. If this check is ever made required, replace the filter
+  # with a job-level condition: a required check that never starts blocks the
+  # pull request.
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  schedule:
+    # Weekly: a dependency's release can break a consumer with no change here.
+    - cron: '49 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fresh-consumer:
+    name: Fresh consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Build each published crate as a fresh consumer
+        uses: leynos/shared-actions/.github/actions/fresh-consumer@20f4777cfc7619634408ce15b3761ec1f244d7ef
+        with:
+          report-path: ${{ runner.temp }}/fresh-consumer.json
+
+  # Raise an issue when a scheduled run fails, and comment on that issue while
+  # it stays open. Only failed runs join the concurrency group: GitHub cancels
+  # an older waiting job, so a passing run could displace the only report.
+  report-failure:
+    needs: [fresh-consumer]
+    if: >-
+      ${{ always() && github.event_name == 'schedule'
+      && (contains(needs.*.result, 'failure')
+      || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: report-failure-fresh-consumer
+      cancel-in-progress: false
+    steps:
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@20f4777cfc7619634408ce15b3761ec1f244d7ef
+        with:
+          lane: fresh-consumer
+          needs: ${{ toJSON(needs) }}
+          include-cancelled: "true"
