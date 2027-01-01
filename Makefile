@@ -57,25 +57,31 @@ MDTABLEFIX_SELECT = --git --include-untracked
 MDTABLEFIX_RULES = --wrap --renumber --breaks --ellipsis --fences
 NIXIE ?= nixie
 WHITAKER ?= $(firstword $(wildcard $(LOCAL_BIN)/whitaker) whitaker)
+# Every uv call goes through the vendored helper, which cleans the environment,
+# uses the global uv cache, runs offline first and goes online at most once. See
+# https://github.com/leynos/shared-actions/tree/main/uv_gate for the contract.
+# Called directly: typos-config-builder at a release tag, which the spelling
+# baseline requires.
+UV_GATE ?= python3 scripts/uv_gate.py
 UV ?= uv
-UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools
+# The helper finds uv on PATH, so a caller's UV=/path/to/uv is honoured by putting
+# that uv's directory first on PATH for every recipe.
+export PATH := $(if $(findstring /,$(UV)),$(patsubst %/,%,$(dir $(UV))):)$(PATH)
 
 # The repository's only Python is the `make all` contract test under tests/.
 # Interrogate scans each target recursively, subject to its default exclusions.
 INTERROGATE_VERSION ?= 1.7.0
-INTERROGATE_TARGETS ?= tests
+INTERROGATE_TARGETS ?= tests scripts
 # Level 2 prints a MISSED row per undocumented definition, which the
 # `interrogate` target fails on: the rounded percentage alone can pass a lone gap.
 INTERROGATE_FLAGS ?= -vv --fail-under 100
-INTERROGATE ?= $(UV_ENV) $(UV) tool run --python 3.13 --from 'interrogate==$(INTERROGATE_VERSION)' interrogate
+INTERROGATE ?= $(UV_GATE) tool --python 3.13 --from 'interrogate==$(INTERROGATE_VERSION)' -- interrogate
 
 # The CV-005 CodeScene contracts live in shared-actions and run from a full
 # commit, so a fix is a pin bump. `.github/cv005.toml` holds this repository's
 # only parameters.
 CV005_CONTRACTS_REF ?= 88977798a5c3bae1549afb99642529488c665276
-CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
-	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
-	cv005-contracts
+CV005_CONTRACTS = $(UV_GATE) tool --python 3.13 --from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' -- cv005-contracts
 
 # The estate prover toolchain: one installer and runner, pinned by commit, so
 # every repository obtains Verus the same way. This literal is the only
@@ -84,13 +90,12 @@ CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
 # `make verus` stays out of `make all`, `make test` and `make lint`; the
 # `Proofs` workflow and an explicit local run are its only callers.
 PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@592558f7183b554fc749696246984c5d7300d029
-PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python 3.14 \
-	--from "$(PROVER_TOOLS_SOURCE)" prover-tools
+PROVER_TOOLS ?= $(UV_GATE) tool --python 3.14 --from "$(PROVER_TOOLS_SOURCE)" -- prover-tools
 VERUS_FLAGS ?= --proof-file verus/smoke/main.rs
 VERUS_INSTALL_FLAGS ?=
 
 TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
-TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
+TYPOS_CONFIG_BUILDER = $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
 
@@ -98,7 +103,7 @@ test-workflow-contracts: ## Check the CV-005 CodeScene workflow contracts
 	$(CV005_CONTRACTS) check --repository .
 
 test-make-all: ## Verify the comprehensive Make gate and its sequencing
-	$(UV_ENV) $(UV) run --python 3.13 --no-project python tests/test_make_all.py
+	$(UV_GATE) run --python 3.13 --no-project -- python tests/test_make_all.py
 
 build: target/debug/$(TARGET) ## Build debug binary
 release: target/release/$(TARGET) ## Build release binary
