@@ -103,7 +103,7 @@ test-workflow-contracts: ## Check the CV-005 CodeScene workflow contracts
 	$(CV005_CONTRACTS) check --repository .
 
 test-make-all: ## Verify the comprehensive Make gate and its sequencing
-	$(UV_GATE) run --python 3.13 --no-project -- python tests/test_make_all.py
+	$(UV_GATE) tool --python 3.13 --from 'pytest==9.2.0' -- python tests/test_make_all.py
 
 build: target/debug/$(TARGET) ## Build debug binary
 release: target/release/$(TARGET) ## Build release binary
