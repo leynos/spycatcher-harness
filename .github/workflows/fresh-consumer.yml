@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: Build each published crate as a fresh consumer
-        uses: leynos/shared-actions/.github/actions/fresh-consumer@20f4777cfc7619634408ce15b3761ec1f244d7ef
+        uses: leynos/shared-actions/.github/actions/fresh-consumer@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           report-path: ${{ runner.temp }}/fresh-consumer.json
 
@@ -58,7 +58,7 @@ jobs:
       group: report-failure-fresh-consumer
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@20f4777cfc7619634408ce15b3761ec1f244d7ef
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           lane: fresh-consumer
           needs: ${{ toJSON(needs) }}
