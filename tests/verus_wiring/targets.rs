@@ -23,6 +23,17 @@ mod process_env;
 /// A stand-in that prints each argument on its own line and exits successfully.
 const ECHO_SCRIPT: &str = "#!/bin/sh\nprintf '%s\\n' \"$@\"\n";
 
+/// A stand-in `uv` that also gives the gate helper its cache directory.
+const UV_SCRIPT: &str = concat!(
+    "#!/bin/sh\n",
+    "if [ \"$*\" = \"--no-config cache dir\" ]; then\n",
+    "  printf '%s\\n' \"$(dirname \"$0\")/cache\"\n",
+    "  exit 0\n",
+    "fi\n",
+    "case \"$*\" in *\"-- python -I -c pass\") exit 0 ;; esac\n",
+    "printf '%s\\n' \"$@\"\n",
+);
+
 /// A stand-in that prints each argument and fails a `verus run`.
 const FAILING_RUN_SCRIPT: &str = concat!(
     "#!/bin/sh\n",
@@ -183,7 +194,7 @@ fn make_verus_expands_the_real_prover_tools_command() -> io::Result<()> {
     let spec = fake_program::ProgramSpec {
         label: "verus-uv",
         name: "uv",
-        script: ECHO_SCRIPT,
+        script: UV_SCRIPT,
     };
     let uv = fake_program::create_named_fake_program(&spec)?;
     let bin = uv
@@ -204,19 +215,23 @@ fn make_verus_expands_the_real_prover_tools_command() -> io::Result<()> {
     let expected = [
         "tool",
         "run",
+        "--offline",
         "--python",
         "3.14",
         "--from",
         source.as_str(),
+        "--",
         "prover-tools",
         "verus",
         "install",
         "tool",
         "run",
+        "--offline",
         "--python",
         "3.14",
         "--from",
         source.as_str(),
+        "--",
         "prover-tools",
         "verus",
         "run",

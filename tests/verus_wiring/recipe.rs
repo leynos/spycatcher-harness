@@ -198,8 +198,18 @@ impl ShellState {
 /// Splits a command into whitespace-delimited words.
 fn words(text: &str) -> Vec<Word<'_>> { text.split_whitespace().map(Word).collect() }
 
-/// Returns the arguments after `uv tool run`, if the command starts with it.
+/// Returns the arguments after `uv tool run`, or after the vendored uv gate's
+/// `tool` command, if the command starts with either.
 fn tool_arguments<'a>(words: &'a [Word<'a>]) -> Option<&'a [Word<'a>]> {
+    if let [
+        Word("python3"),
+        Word("scripts/uv_gate.py"),
+        Word("tool"),
+        rest @ ..,
+    ] = strip_prefixes(words)
+    {
+        return Some(rest);
+    }
     let [uv, tool, run, rest @ ..] = strip_prefixes(words) else {
         return None;
     };
@@ -216,7 +226,9 @@ fn runs_cli(args: &[Word<'_>]) -> bool {
     };
     matches!(
         options,
-        [Word("--from"), source, Word("prover-tools")] if source.is_pinned_source()
+        [Word("--from"), source, Word("prover-tools")]
+            | [Word("--from"), source, Word("--"), Word("prover-tools")]
+            if source.is_pinned_source()
     )
 }
 
